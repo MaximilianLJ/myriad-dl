@@ -2,6 +2,8 @@
 pub mod history;
 pub mod packages;
 mod queue;
+pub mod session;
+pub mod theme;
 pub use queue::{Job, Queue, Request};
 
 use serde::{Deserialize, Serialize};
@@ -70,6 +72,7 @@ impl Engine {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
+        session::apply(&mut cmd);
         cmd.stdin(Stdio::null())
             .stderr(Stdio::null())
             .env("PYTHONUTF8", "1");

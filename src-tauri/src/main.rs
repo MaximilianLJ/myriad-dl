@@ -6,6 +6,37 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
+fn profiles() -> Vec<String> {
+    myriad_core::session::profiles()
+}
+
+#[tauri::command]
+fn session(mode: String, path: String) -> Result<(), String> {
+    myriad_core::session::select(&mode, &path)
+}
+
+#[tauri::command]
+fn theme(raw: Option<String>) -> Result<Option<myriad_core::theme::Theme>, String> {
+    myriad_core::theme::theme(raw)
+}
+
+#[tauri::command]
+fn backdrop(window: tauri::WebviewWindow, transparent: bool, dark: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if transparent {
+            window_vibrancy::apply_mica(&window, Some(dark))
+        } else {
+            window_vibrancy::clear_mica(&window)
+        }
+        .map_err(|_| "Windows backdrop unavailable.".to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = (window, transparent, dark);
+    Ok(())
+}
+
+#[tauri::command]
 fn history_list() -> Result<Vec<history::Entry>, String> {
     history::list()
 }
@@ -123,7 +154,11 @@ fn main() {
             preview,
             media,
             player,
-            players
+            players,
+            profiles,
+            session,
+            theme,
+            backdrop
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start Myriad-DL");

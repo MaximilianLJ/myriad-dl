@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Preferences from "./Preferences.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { downloadDir } from "@tauri-apps/api/path";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -423,4 +424,7 @@
       {/each}
     </section>
   {/if}
+  <section hidden={page !== "Settings"} class="preferences">
+    <Preferences />
+  </section>
 </main>

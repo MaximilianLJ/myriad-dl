@@ -10,6 +10,8 @@ Paste an HTTP or HTTPS address, review the detected source, select the media typ
 
 History records saved files in a local SQLite database. Settings lets you select a media player. FFmpeg and ffprobe provide thumbnails and durations.
 
+Settings supports [custom themes](docs/THEMES.md) and opt-in Firefox profiles. A session uses the selected profile or an existing Netscape cookie file while the app runs. Myriad-DL keeps the selection in memory and delegates cookie handling to the engines. yt-dlp can update the selected cookie file. Clear session disables access for subsequent operations.
+
 ## Development
 
 On Windows, keep the generated WebView2Loader.dll next to the portable executable when using Rust's GNU target. The NSIS installer includes this file.
