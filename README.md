@@ -1,6 +1,12 @@
 # Myriad-DL
 
-A desktop interface for downloading media you have permission to save. Windows 11 x64 is the primary target. The current development build opens the desktop shell.
+A desktop interface for downloading media you have permission to save. Windows 11 x64 is the primary target.
+
+## Downloading
+
+Open Settings to check yt-dlp, gallery-dl and FFmpeg. On Windows x64, install missing tools there or supply them through PATH. Myriad-DL checks the upstream release digest and stores installed tools under `%LOCALAPPDATA%\Myriad-DL\tools`. Audio extraction requires FFmpeg.
+
+Paste an HTTP or HTTPS address, review the detected source, select the media types and destination, then click Download. Two transfers can run concurrently. History covers the current session. Preview probes inspect up to 101 items. The queue displays unknown totals as a question mark.
 
 ## Development
 

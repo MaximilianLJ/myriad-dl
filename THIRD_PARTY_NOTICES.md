@@ -2,4 +2,4 @@
 
 Myriad-DL uses [Tauri](https://github.com/tauri-apps/tauri) under MIT or Apache-2.0, [Svelte](https://github.com/sveltejs/svelte), [Vite](https://github.com/vitejs/vite) and [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) under MIT. Dependency versions are recorded in the lockfiles. Each dependency retains its own license.
 
-External download tools are separate programs. Review their licenses before distributing any binaries.
+External tools are separate downloads. [yt-dlp](https://github.com/yt-dlp/yt-dlp) uses the Unlicense for its source and GPLv3+ for its Windows executable. [gallery-dl](https://github.com/mikf/gallery-dl) uses GPL-2.0 and the installer selects its [nightly Windows build](https://github.com/gdl-org/builds/releases). [FFmpeg](https://github.com/FFmpeg/FFmpeg) is installed from the [GPL builds](https://github.com/yt-dlp/FFmpeg-Builds). Review their licenses before distributing binaries.

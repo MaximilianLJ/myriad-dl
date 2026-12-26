@@ -8,4 +8,6 @@ license.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+myriad-core = { path = "../core" }
+tauri-plugin-dialog = "2"
 tauri = { version = "2", features = [] }
