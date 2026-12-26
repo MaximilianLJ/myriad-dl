@@ -243,18 +243,19 @@ pub fn download(
     match source.engine {
         Engine::Spotdl => {
             let path = directory.join(format!("{name}.spotdl"));
-            if !path.exists() {
-                cmd.args([
-                    "save",
-                    &source.url,
-                    "--preload",
-                    "--audio",
-                    "youtube",
-                    "--save-file",
-                ])
-                .arg(&path);
-                run(cmd)?;
+            if path.exists() {
+                return Err("File already exists. Choose another destination.".into());
             }
+            cmd.args([
+                "save",
+                &source.url,
+                "--preload",
+                "--audio",
+                "youtube",
+                "--save-file",
+            ])
+            .arg(&path);
+            run(cmd)?;
             if !path.is_file() {
                 return Err("spotDL did not produce a metadata manifest.".into());
             }
@@ -268,31 +269,35 @@ pub fn download(
             }
             if selected("Videos") || all && request.source.types.iter().any(|t| t == "Videos") {
                 let video = directory.join(format!("{name}.mp4"));
-                if !video.exists() {
-                    let action = if source.url.contains("/videos/") {
-                        "videodownload"
-                    } else {
-                        "clipdownload"
-                    };
-                    if !available("ffmpeg") {
-                        return Err("Install FFmpeg for Twitch videos.".into());
-                    }
-                    cmd.args([
-                        action,
-                        "--id",
-                        &source.url,
-                        "--collision",
-                        "Exit",
-                        "--output",
-                    ])
-                    .arg(&video)
-                    .arg("--ffmpeg-path")
-                    .arg(packages::binary("ffmpeg"));
-                    run(cmd)?;
+                if video.exists() {
+                    return Err("File already exists. Choose another destination.".into());
                 }
+                let action = if source.url.contains("/videos/") {
+                    "videodownload"
+                } else {
+                    "clipdownload"
+                };
+                if !available("ffmpeg") {
+                    return Err("Install FFmpeg for Twitch videos.".into());
+                }
+                cmd.args([
+                    action,
+                    "--id",
+                    &source.url,
+                    "--collision",
+                    "Exit",
+                    "--output",
+                ])
+                .arg(&video)
+                .arg("--ffmpeg-path")
+                .arg(packages::binary("ffmpeg"));
+                run(cmd)?;
                 output.push(video);
             }
             if selected("Chat") || render || all && request.source.types.len() == 1 {
+                if chat.exists() && !render {
+                    return Err("File already exists. Choose another destination.".into());
+                }
                 if !chat.exists() {
                     let mut command = source.engine.command();
                     command
@@ -311,17 +316,18 @@ pub fn download(
             }
             if render {
                 let video = directory.join(format!("{name}.chat.mp4"));
-                if !video.exists() {
-                    let mut render = source.engine.command();
-                    render
-                        .args(["chatrender", "--offline", "--collision", "Exit", "--input"])
-                        .arg(&chat)
-                        .arg("--output")
-                        .arg(&video)
-                        .arg("--ffmpeg-path")
-                        .arg(packages::binary("ffmpeg"));
-                    run(render)?;
+                if video.exists() {
+                    return Err("File already exists. Choose another destination.".into());
                 }
+                let mut render = source.engine.command();
+                render
+                    .args(["chatrender", "--offline", "--collision", "Exit", "--input"])
+                    .arg(&chat)
+                    .arg("--output")
+                    .arg(&video)
+                    .arg("--ffmpeg-path")
+                    .arg(packages::binary("ffmpeg"));
+                run(render)?;
                 output.push(video);
             }
         }
@@ -498,5 +504,12 @@ fn metadata_and_chat_use_the_requested_output() {
         )
         .unwrap();
         assert_eq!(files, [dir.path().join(expected)]);
+        assert!(download(
+            &request,
+            dir.path(),
+            |_| panic!("Unexpected overwrite"),
+            |_| Ok(())
+        )
+        .is_err());
     }
 }

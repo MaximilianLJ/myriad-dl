@@ -1,95 +1,57 @@
 # Myriad-DL
 
-A desktop interface for downloading media you have permission to save. Windows 11 x64 is the primary target.
+Download videos, audio, images and galleries you have permission to save. Myriad-DL includes a desktop app and a standalone CLI.
 
-## Updating
+## Get started
 
-In an installed Windows copy, go to Settings and select Check for app updates. Myriad-DL checks GitHub releases including prereleases. Select Update to verify the installer against GitHub’s SHA-256 digest and open it. For portable copies, download a new archive from [Releases](https://github.com/MaximilianLJ/myriad-dl/releases).
+1. Download the [Windows installer or portable ZIP](https://github.com/MaximilianLJ/myriad-dl/releases). Windows 11 x64 is the primary target. Linux packages are experimental.
+2. Open **Settings**. Myriad-DL detects installed tools. Install missing tools for your downloads.
 
-## Downloading
+   | Tool | Use |
+   | --- | --- |
+   | yt-dlp | Videos, audio and playlists |
+   | gallery-dl | Images, galleries and social accounts |
+   | FFmpeg | Format conversion, audio extraction and stream merging |
 
-Choose **Default format** in Settings for yt-dlp downloads. Select Original, MP3, M4A, FLAC, WAV, Opus, MP4, WebM or MKV. Audio formats extract the audio track. Conversion requires FFmpeg. Set Preferred video quality to choose a target resolution for yt-dlp. The engine selects the best resolution at or below the target or the lowest available if none qualify. Use Format on the Download page to override the default for a source or batch.
+3. Paste one or more links in **Download**. Review the previews, choose media types and a destination, then click **Download**. A `+` after the count means discovery is still running.
 
-Myriad-DL checks PATH, common Windows installation folders and its own tools directory. Open Settings to review detected versions and install missing tools. Check for updates compares yt-dlp and gallery-dl with upstream releases on Windows. Use the original package manager for system installations. The interactive Windows installer offers unchecked options for missing integrations. Myriad-DL checks the upstream release digest and stores installed tools under `%LOCALAPPDATA%\Myriad-DL\tools`. Audio extraction requires FFmpeg.
+For installed Windows copies, use **Settings → Check for app updates**. For portable copies, download a fresh ZIP.
 
-Paste one or more HTTP or HTTPS links. Click a platform heading to collapse the group. Playlists have their own group and inclusion checkboxes. Select a preview to customize a source. YouTube and X previews use public thumbnail URLs when available.
+## Downloads and history
 
-Myriad-DL scans up to two collections at a time. The first results appear while discovery continues. Date and media filters affect the plan. A plus sign marks a partial count. Click Download to start up to two transfers while discovery continues. Settings lets you disable collection warnings.
+- **Formats and quality** — Set defaults in Settings or override them per download. Choose an audio format such as MP3 to extract audio, or a video format such as MP4. Video quality depends on the available resolutions.
+- **Folders** — Enable **Create Myriad-DL folder** in Settings for a shared parent folder. Under Destination, combine **Create source folder** with either account or playlist grouping. Example path `Downloads/Myriad-DL/YouTube/Playlist name`.
+- **Browser access** — For X, Automatic mode retries failed discovery with Firefox, then Chrome. Choose a specific browser or **No browser** in Settings.
+- **Existing files** — Choose a different destination if a file already exists. The app preserves existing files and skips duplicate items in a batch.
+- **History** — Search or filter saved downloads. **Delete** and **Clear history** remove records only. Use **…** to copy a path or permanently delete a file.
 
-In Settings, enable Create Myriad-DL folder to put new downloads inside a Myriad-DL folder at the selected destination. The app creates it when a download starts and reuses an existing Myriad-DL destination. Enable Create source folder and Create account folder for `Destination/Platform/Account`. For playlists, choose Create playlist folder instead of Create account folder for `Destination/Platform/Playlist`. Without a source folder, the playlist goes directly inside the destination. Clear Downloads removes the prepared sources. Clear Queue cancels active transfers and removes queue entries. The speed limit applies per transfer to yt-dlp, gallery-dl, aria2 and N_m3u8DL-RE. Zero means unlimited. Windows GPU acceleration controls WebView2 rendering and takes effect on restart.
-
-Search History by file, account or source and filter by category. Delete and Clear history remove records. Use the … menu to copy a path or permanently delete a file after confirmation. Settings scans for media players, including registered Screenbox installations on Windows. FFmpeg and ffprobe provide thumbnails and durations.
-
-Optional Windows integrations include aria2 for direct attachments and N_m3u8DL-RE for HLS and DASH manifests. Install FFmpeg for stream merging. The stream adapter expects MP4 output.
-
-Install the following tools individually in Settings or with `tools install`.
-
-- **Patreon-DL** handles accessible posts, collections and creator feeds. Install Node.js 22, 24, 25 or 26 x64 with npm first. The adapter excludes locked and protected media.
-- **TwitchDownloaderCLI** handles VODs, clips and chat. Select Chat for JSON or Chat render for a video with FFmpeg.
-- **Instaloader** handles Instagram posts and profiles. Stories and highlights require an existing authorized session. Select only your own trusted `session-USERNAME` file in Settings.
-- **spotDL** saves Spotify track, album or playlist metadata with candidate YouTube matches in a `.spotdl` manifest. The adapter saves links and metadata.
-
-Settings supports [custom themes](docs/THEMES.md) and opt-in Firefox profiles. Automatic mode retries failed X discovery with Firefox and then Chrome. Select No browser to disable browser access. Choose Firefox and a profile to let supported engines retry sign-in requests automatically. Myriad-DL selects a single detected profile automatically. You can also import an existing Netscape cookie file for the current launch. Myriad-DL keeps the selection in memory and delegates cookie handling to the engines. yt-dlp can update the selected cookie file. Clear session disables access for subsequent operations.
+Optional Windows tools include aria2 for direct downloads, N_m3u8DL-RE for streams, TwitchDownloaderCLI for clips and chat, Instaloader for Instagram and Patreon-DL for accessible posts. Patreon-DL requires Node.js and npm. spotDL saves Spotify metadata and candidate links in a `.spotdl` file.
 
 ## Command line
 
-The standalone Windows CLI is built with `cargo build -p myriad-cli --release` and distributed as `cli/myriad-dl.exe`. The desktop and CLI share package installations, history and queue status. Run the CLI from its own directory or add it to PATH.
+Extract the CLI archive separately from the desktop app. Run the CLI from its directory or add it to PATH. Replace the placeholders below with your URL and destination.
 
 ```sh
-myriad-dl analyze <url> --json
-myriad-dl plan <url> --json
-myriad-dl download <url> --output <directory> --json
-myriad-dl download <twitch-url> --output <directory> --type "Chat" --json
-myriad-dl queue list --json
-myriad-dl queue status <id> --json
-myriad-dl queue cancel <id>
 myriad-dl tools list --json
-myriad-dl tools install yt-dlp
+myriad-dl analyze "URL" --json
+myriad-dl plan "URL" --json
+myriad-dl download "URL" --output "DIRECTORY" --json
+myriad-dl queue list --json
+myriad-dl queue cancel JOB_ID
 ```
 
-Commands emit a single JSON result to stdout. Downloads wait for completion and emit progress snapshots to stderr. Exit codes are 0 for success, 1 for an operation failure and 2 for incorrect arguments. Queue retries are available in the original desktop session.
+The CLI shares the desktop queue and history. Download progress goes to stderr and the final JSON result goes to stdout.
 
 ## Install the agent skill
 
-The [Myriad-DL skill](skills/myriad-dl/SKILL.md) uses the standalone CLI. Extract the Windows CLI archive to a separate directory or build the CLI with Cargo on Linux. Add its directory to PATH or tell the agent where the executable is. The desktop and CLI executables share a name on Windows.
-
-Copy the bundled `skills/myriad-dl` directory to your agent's skill directory, or install the [v0.2 skill archive](https://github.com/MaximilianLJ/myriad-dl/releases/download/v0.2/myriad-dl-skill.zip) using either command below. Restart your agent to discover the skill.
-
-**PowerShell**
-
-```powershell
-$dir = Join-Path $HOME '.codex/skills'
-if (Test-Path "$dir/myriad-dl") { throw 'Myriad-DL skill already installed' }
-$zip = Join-Path ([IO.Path]::GetTempPath()) "myriad-dl-$([guid]::NewGuid()).zip"
-Invoke-WebRequest 'https://github.com/MaximilianLJ/myriad-dl/releases/download/v0.2/myriad-dl-skill.zip' -OutFile $zip
-Expand-Archive -LiteralPath $zip -DestinationPath $dir
-```
-
-**Linux**
-
-```sh
-dir="$HOME/.codex/skills"
-mkdir -p "$dir"
-zip=$(mktemp)
-curl -fL 'https://github.com/MaximilianLJ/myriad-dl/releases/download/v0.2/myriad-dl-skill.zip' -o "$zip" && unzip -n "$zip" -d "$dir"
-```
-
-You can also ask an agent to install it.
-
-> Install the Myriad-DL skill from the MaximilianLJ/myriad-dl v0.2 release. Verify the archive against SHA256SUMS.txt, copy the myriad-dl directory into your skills directory and check that the standalone CLI responds to `myriad-dl --version --json`.
+Download [myriad-dl-skill.zip](https://github.com/MaximilianLJ/myriad-dl/releases/download/v3.0/myriad-dl-skill.zip) or copy the bundled [skill folder](skills/myriad-dl). For Codex, place it at `~/.codex/skills/myriad-dl` and restart Codex. Tell the agent where to find the standalone CLI.
 
 ## Development
 
-On Windows, keep the generated WebView2Loader.dll next to the portable executable when using Rust's GNU target. The NSIS installer includes this file.
+Install Node.js 24+, stable Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Run `npm ci` and `npm run tauri dev`. Build the desktop app with `npm run tauri build` or the CLI with `cargo build -p myriad-cli --release`.
 
-Install Node.js 24+, stable Rust with rustfmt and Clippy, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Run `npm ci` and `npm run tauri dev`. For a Windows build, run `npm run tauri build`. See [contributing](CONTRIBUTING.md) and the [implementation plan](docs/PRODUCT_SPEC.md).
+See [contributing](CONTRIBUTING.md) and [custom themes](docs/THEMES.md).
 
-Linux support is experimental. The available packages have not been comprehensively tested across distributions. Please report compatibility issues, installation problems and unexpected behaviour through GitHub Issues.
+Report bugs on [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues) with your OS, app version and steps to reproduce. Remove credentials, cookies and private data from logs.
 
-## Reporting problems
-
-Please report bugs through [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues). Include your operating system, application version, relevant logs and reproduction steps. Never include authentication cookies, credentials or private account data.
-
-## License
-
-[GPL-3.0-or-later](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+[GPL-3.0-or-later](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

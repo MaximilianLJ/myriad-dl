@@ -287,7 +287,7 @@ impl Job {
             return;
         };
         match event {
-            "current" | "saved" | "skip" => {
+            "current" | "saved" => {
                 self.file = std::path::Path::new(value)
                     .file_name()
                     .unwrap_or_default()
@@ -353,8 +353,7 @@ fn download(
             .to_string_lossy()
             .into_owned();
         if file.is_file() && !file.with_file_name(format!("{}.aria2", job.file)).is_file() {
-            job.completed = 1;
-            return Ok(());
+            return Err("File already exists. Choose another destination.".into());
         }
     }
     cmd.args(if source.engine == Engine::Stream {
@@ -399,6 +398,8 @@ fn run_child(
         }
     });
     let mut history_error = None;
+    let mut skipped = false;
+    let mut transferred = false;
     let mut last = std::time::Instant::now();
     loop {
         if last.elapsed() >= std::time::Duration::from_millis(200) {
@@ -416,6 +417,19 @@ fn run_child(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         };
+        if line.starts_with("current:") {
+            transferred = false;
+        }
+        if line.starts_with("transfer:") && !line.starts_with("transfer:NA/") {
+            transferred = true;
+        }
+        if line.starts_with("skip:")
+            || source.engine == Engine::YtDlp && line.starts_with("saved:") && !transferred
+        {
+            skipped = true;
+            job.transfer = None;
+            continue;
+        }
         if matches!(
             source.engine,
             Engine::TwitchDownloaderCli | Engine::PatreonDl
@@ -439,6 +453,9 @@ fn run_child(
         .remove(&job.id)
         .ok_or("Download interrupted.")?;
     if child.wait().is_ok_and(|s| s.success()) {
+        if skipped && job.completed == 0 {
+            return Err("File already exists. Choose another destination.".into());
+        }
         history_error.map_or(Ok(()), Err)
     } else {
         Err("Download failed. Check access and installed tools.".into())
@@ -498,6 +515,8 @@ impl Engine {
                 let name = PathBuf::from(folder(&source.title));
                 cmd.args([
                     "--auto-select",
+                    "--mux-after-done",
+                    "format=mp4",
                     "--no-log",
                     "--write-meta-json",
                     "false",
@@ -666,6 +685,8 @@ mod tests {
         assert_eq!(job.transfer, Some(0.5));
         job.progress("[STATUS] - Rendering Video 65% (0h0m0s Elapsed)");
         assert_eq!(job.transfer, Some(0.65));
+        job.progress("skip:existing.jpg");
+        assert_eq!(job.completed, 0);
         job.progress("saved:photo.jpg");
         assert_eq!(job.completed, 1);
         assert_eq!(job.transfer, None);

@@ -1,5 +1,23 @@
 # Changelog
 
+## v3.0
+
+Early development prerelease. The desktop app and CLI report version 3.0.0.
+
+- Fixed DASH downloads with separate video and audio tracks. The stream engine now merges them into one MP4.
+- Fixed false success reports for existing files. Skipped items no longer count as new downloads.
+- Shortened the README and verified the bundled agent skill against the standalone CLI.
+
+### Testing
+
+Local Windows tests covered small videos, audio, images, playlists, archives, HLS and DASH. Optional integrations were tested with controlled provider fixtures. These tests cover the adapters and do not establish live access to every service.
+
+### Installation
+
+Use the unsigned Windows installer or extract the portable archive. Install missing engines in Settings. For the CLI and agent skill, see the [README](https://github.com/MaximilianLJ/myriad-dl/blob/v3.0/README.md#install-the-agent-skill).
+
+Linux packages are experimental. Report problems through [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues) with your OS, version and reproduction steps. Keep credentials, cookies and private data out of reports.
+
 ## v0.2.2
 
 Early development prerelease for Windows x64. When you add a playlist, choose **Create playlist folder** under Destination to group its files by playlist name. Selecting it turns off account grouping. Enable **Create source folder** for `Destination/Platform/Playlist`.
