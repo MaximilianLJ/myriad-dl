@@ -4,12 +4,12 @@
   color-scheme: dark;
   font: 14px/1.5 "Segoe UI Variable", "Segoe UI", sans-serif;
   color: #eef2fa;
-  --background: #13171e;
-  --surface: #1d232d;
-  --input: #141921;
+  --background: #202020;
+  --surface: #292a2c;
+  --input: #18191b;
   --text: #eef2fa;
   --opacity: 1;
-  background: color-mix(in srgb, var(--background) calc(var(--opacity) * 100%), transparent);
+  background: var(--background);
   --accent: #70cefa;
   --muted: #9daaba;
   --border: #343c47;
@@ -25,7 +25,20 @@
   --border: #becbd9;
   color: var(--text);
 }
-body { background: radial-gradient(ellipse at 10% 0%, #538ccb1a, transparent 70%); min-height: 100vh; }
+:root[data-acrylic="true"] {
+  background: color-mix(in srgb, var(--background) calc(var(--opacity) * 100%), transparent);
+}
+:root[data-acrylic="true"] header,
+:root[data-acrylic="true"] section,
+:root[data-acrylic="true"] aside {
+  background: color-mix(in srgb, var(--surface) 25%, transparent);
+}
+:root[data-acrylic="true"] .field,
+:root[data-acrylic="true"] .choice,
+:root[data-acrylic="true"] .packages article {
+  background: color-mix(in srgb, var(--input) 55%, transparent);
+}
+body { min-height: 100vh; }
 header { height: 72px; background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 32px; }
 .brand { font-size: 19px; font-weight: 650; letter-spacing: -.5px; margin-right: 60px; }
 button, .ready, .field, .preview { display: flex; align-items: center; gap: 9px; }
@@ -71,7 +84,8 @@ article strong { color: var(--text); margin-bottom: 9px; font-size: 15px; }
 progress { display: block; width: 100%; height: 5px; margin: 10px 0; accent-color: var(--accent); }
 progress::-webkit-progress-bar { background: #363e4b; border-radius: 5px; }
 progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; }
-.packages { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-bottom: 24px; }
+.packages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 14px; margin-bottom: 24px; }
+.packages article { overflow-wrap: anywhere; min-width: 0; }
 .packages article { margin: 0; padding: 18px; border: 1px solid var(--border); border-radius: 9px; background: var(--input); }
 .packages strong { margin: 0; }
 .packages p { margin: 10px 0; }

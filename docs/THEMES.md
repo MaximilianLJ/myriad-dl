@@ -12,4 +12,4 @@ Save a UTF-8 JSON file under 4 KB. In Settings, choose Import theme. Use dark or
 }
 ```
 
-The parser rejects unknown properties, CSS, scripts and invalid values. Delete imported theme removes the custom colors. Reset to default restores the dark palette and full opacity.
+The parser rejects unknown properties, CSS, scripts and invalid values. Delete imported theme removes the custom colors. Reset to default restores the dark palette and 80% background opacity. On Windows 11, transparency uses Acrylic blur. Disable transparency for a solid background.

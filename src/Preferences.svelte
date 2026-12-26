@@ -7,7 +7,7 @@
     mode: string; opacity: number; transparent: boolean;
     accent?: string; background?: string;
   };
-  const defaults: Theme = { mode: "dark", opacity: 100, transparent: false };
+  const defaults: Theme = { mode: "dark", opacity: 80, transparent: true };
   let theme = $state<Theme>({ ...defaults });
   let profiles = $state<string[]>([]);
   let mode = $state("none");
@@ -18,10 +18,12 @@
     theme = value;
     const root = document.documentElement;
     root.dataset.mode = value.mode;
-    root.style.setProperty("--opacity", value.opacity / 100 + "");
+    root.style.setProperty("--opacity", String(value.opacity / 100));
     root.style.setProperty("--accent", value.accent ?? "");
     root.style.setProperty("--background", value.background ?? "");
-    await invoke("backdrop", { transparent: value.transparent, dark: value.mode === "dark" });
+    const acrylic = value.transparent && value.opacity < 100;
+    await invoke("backdrop", { transparent: acrylic, dark: value.mode === "dark" });
+    root.dataset.acrylic = String(acrylic);
   }
 
   async function save(value: Theme) {
@@ -55,7 +57,7 @@
   onMount(async () => {
     try {
       const current = await invoke<Theme | null>("theme", { raw: null });
-      if (current) await apply(current);
+      await apply(current ?? defaults);
       profiles = await invoke<string[]>("profiles");
     } catch (reason) { message = String(reason); }
   });
@@ -69,13 +71,14 @@
     <option value="dark">Dark</option><option value="light">Light</option>
   </select>
   <label class="flex items-center gap-2 mb-0">Background opacity
-    <input type="range" min="30" max="100" value={theme.opacity}
+    <input type="range" min="30" max="100" value={theme.opacity} disabled={!theme.transparent}
+      oninput={event => document.documentElement.style.setProperty("--opacity", String(event.currentTarget.valueAsNumber / 100))}
       onchange={event => save({ ...theme, opacity: event.currentTarget.valueAsNumber })} />
     {theme.opacity}%
   </label>
   <label class="flex items-center gap-2 mb-0">
     <input type="checkbox" checked={theme.transparent}
-      onchange={event => save({ ...theme, transparent: event.currentTarget.checked })} /> Transparency
+      onchange={event => save({ ...theme, transparent: event.currentTarget.checked })} /> Acrylic transparency
   </label>
   <label class="choice theme-file">Import theme
     <input class="sr-only" type="file" accept=".json" onchange={event => {

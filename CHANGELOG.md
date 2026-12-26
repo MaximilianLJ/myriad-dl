@@ -7,7 +7,7 @@ Early development release for Windows 11 x64. Linux packaging is experimental.
 - Desktop URL probing, media previews, configurable batches and a two-transfer queue.
 - yt-dlp and gallery-dl support, FFmpeg conversion, optional aria2 transfers and N_m3u8DL-RE stream merging.
 - SQLite history, file previews, player discovery and local file actions.
-- Opt-in Firefox and cookie-file sessions, dark and light appearance and validated JSON themes.
+- Opt-in Firefox and cookie-file sessions, Windows Acrylic, dark and light appearance and validated JSON themes.
 - A standalone JSON CLI sharing the desktop queue and package registry.
 
 ### Limitations

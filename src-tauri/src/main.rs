@@ -25,9 +25,14 @@ fn backdrop(window: tauri::WebviewWindow, transparent: bool, dark: bool) -> Resu
     #[cfg(windows)]
     {
         if transparent {
-            window_vibrancy::apply_mica(&window, Some(dark))
+            let tint = if dark {
+                (32, 32, 32, 180)
+            } else {
+                (245, 245, 245, 180)
+            };
+            window_vibrancy::apply_acrylic(&window, Some(tint))
         } else {
-            window_vibrancy::clear_mica(&window)
+            window_vibrancy::clear_acrylic(&window)
         }
         .map_err(|_| "Windows backdrop unavailable.".to_string())?;
     }
