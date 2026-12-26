@@ -12,7 +12,7 @@
   const defaults: Theme = { mode: "dark", opacity: 80, transparent: true };
   let theme = $state<Theme>({ ...defaults });
   let profiles = $state<string[]>([]);
-  let mode = $state("none");
+  let mode = $state("auto");
   let profile = $state("");
   let message = $state("");
   let gpu = $state(true);
@@ -69,7 +69,7 @@
       await invoke("session", { mode: next, path });
       mode = next;
       profile = path;
-      message = next === "none" ? "Session cleared." : "Session enabled for this launch.";
+      message = next === "none" ? "Session cleared." : next === "auto" ? "" : "Session enabled for this launch.";
     } catch (reason) { message = String(reason); }
     finally { busy = false; }
   }
@@ -89,6 +89,7 @@
       const current = await invoke<Theme | null>("theme", { raw: null });
       await apply(current ?? defaults);
       profiles = await invoke<string[]>("profiles");
+      await session("auto");
       installed = await invoke<boolean>("installed");
       quality = Number(await invoke<string>("preference", {key:"quality"}));
       standard = await invoke<string>("preference", {key:"format"});
@@ -182,16 +183,19 @@
 
 <h1>Authentication</h1>
 <div class="flex flex-wrap items-center gap-2 mb-5">
-  <select class="field" aria-label="Browser" title="Allow automatic Firefox access only when a source requires sign-in. The selection lasts for this launch." disabled={busy} value={mode} onchange={async event => {
+  <select class="field" aria-label="Browser" title="For X, retry with Firefox then Chrome when public discovery fails. Choose a browser to use only that browser. The selection lasts for this launch." disabled={busy} value={mode} onchange={async event => {
     const next = event.currentTarget.value;
     if (next === "firefox" && profiles.length === 1) await session(next, profiles[0]);
+    else if (next === "auto" || next === "chrome") await session(next);
     else {
       await session("none");
       mode = next;
       if (next === "firefox") message = profiles.length ? "Select a Firefox profile." : "No Firefox profiles found.";
     }
   }}>
+    <option value="auto">Automatic (Firefox, then Chrome)</option>
     <option value="none">No browser</option>
+    <option value="chrome">Chrome</option>
     <option value="firefox">Firefox</option>
     {#if mode === "file"}<option value="file">Cookie file</option>{/if}
     {#if mode === "instagram"}<option value="instagram">Instaloader</option>{/if}

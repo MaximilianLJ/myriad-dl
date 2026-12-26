@@ -29,7 +29,7 @@ Install the following tools individually in Settings or with `tools install`.
 - **Instaloader** handles Instagram posts and profiles. Stories and highlights require an existing authorized session. Select only your own trusted `session-USERNAME` file in Settings.
 - **spotDL** saves Spotify track, album or playlist metadata with candidate YouTube matches in a `.spotdl` manifest. The adapter saves links and metadata.
 
-Settings supports [custom themes](docs/THEMES.md) and opt-in Firefox profiles. Choose Firefox and a profile to let supported engines retry sign-in requests automatically. Myriad-DL selects a single detected profile automatically. You can also import an existing Netscape cookie file for the current launch. Myriad-DL keeps the selection in memory and delegates cookie handling to the engines. yt-dlp can update the selected cookie file. Clear session disables access for subsequent operations.
+Settings supports [custom themes](docs/THEMES.md) and opt-in Firefox profiles. Automatic mode retries failed X discovery with Firefox and then Chrome. Select No browser to disable browser access. Choose Firefox and a profile to let supported engines retry sign-in requests automatically. Myriad-DL selects a single detected profile automatically. You can also import an existing Netscape cookie file for the current launch. Myriad-DL keeps the selection in memory and delegates cookie handling to the engines. yt-dlp can update the selected cookie file. Clear session disables access for subsequent operations.
 
 ## Command line
 

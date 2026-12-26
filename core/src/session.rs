@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Mutex};
 
 static SESSION: Mutex<Option<(String, String)>> = Mutex::new(None);
 static BROWSER: Mutex<Option<String>> = Mutex::new(None);
-static AUTHORIZED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static AUTHORIZED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static INSTAGRAM: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 pub(crate) fn instagram() -> Option<(String, String)> {
@@ -55,6 +55,7 @@ pub fn select(mode: &str, path: &str) -> Result<(), String> {
     };
     let session = match mode {
         "none" => None,
+        "auto" | "chrome" => None,
         "firefox" if browser.is_some() => None,
         "file"
             if std::path::Path::new(path).is_absolute() && std::path::Path::new(path).is_file() =>
@@ -74,7 +75,10 @@ pub fn select(mode: &str, path: &str) -> Result<(), String> {
         }
         _ => return Err("Choose a valid profile or cookie file.".into()),
     };
-    *BROWSER.lock().unwrap() = browser;
+    *BROWSER.lock().unwrap() = match mode {
+        "auto" | "chrome" => Some(mode.into()),
+        _ => browser,
+    };
     AUTHORIZED.lock().unwrap().clear();
     *SESSION.lock().unwrap() = session;
     Ok(())
@@ -86,56 +90,81 @@ pub(crate) fn apply(cmd: &mut std::process::Command) {
     }
 }
 
-fn browser(cmd: &mut std::process::Command, engine: crate::Engine, site: &str) -> bool {
-    let Some(profile) = BROWSER.lock().unwrap().clone() else {
-        return false;
-    };
+fn browser(cmd: &mut std::process::Command, engine: crate::Engine, site: &str, profile: &str) {
     let value = if engine == crate::Engine::GalleryDl {
-        format!("firefox/{site}:{}", profile.trim_start_matches("firefox:"))
+        let (name, path) = profile.split_once(':').unwrap_or((profile, ""));
+        let domain = if crate::platform(site) == "X" {
+            "x.com"
+        } else {
+            site
+        };
+        if path.is_empty() {
+            format!("{name}/{domain}")
+        } else {
+            format!("{name}/{domain}:{path}")
+        }
     } else {
-        profile
+        profile.into()
     };
     cmd.args(["--cookies-from-browser", &value]);
-    true
+}
+
+pub(crate) fn retries(engine: crate::Engine, site: &str, error: &[u8]) -> Vec<String> {
+    let Some(profile) = BROWSER.lock().unwrap().clone() else {
+        return vec![];
+    };
+    if crate::platform(site) == "X" && engine == crate::Engine::GalleryDl {
+        if profile == "auto" {
+            let mut candidates: Vec<_> = profiles()
+                .into_iter()
+                .map(|p| format!("firefox:{p}"))
+                .collect();
+            candidates.push("chrome".into());
+            return candidates;
+        }
+        return vec![profile];
+    }
+    let message = String::from_utf8_lossy(error).to_ascii_lowercase();
+    if profile != "auto"
+        && [
+            "login",
+            "log in",
+            "sign in",
+            "authentication",
+            "cookies",
+            "authorization",
+            "requires an account",
+            "403 forbidden",
+            "401 unauthorized",
+        ]
+        .iter()
+        .any(|s| message.contains(s))
+    {
+        vec![profile]
+    } else {
+        vec![]
+    }
 }
 
 pub(crate) fn retry(
     cmd: &mut std::process::Command,
     engine: crate::Engine,
     site: &str,
-    error: &[u8],
-) -> bool {
-    let message = String::from_utf8_lossy(error).to_ascii_lowercase();
-    if ![
-        "login",
-        "log in",
-        "sign in",
-        "authentication",
-        "cookies",
-        "authorization",
-        "requires an account",
-        "403 forbidden",
-        "401 unauthorized",
-    ]
-    .iter()
-    .any(|s| message.contains(s))
-    {
-        return false;
-    }
-    browser(cmd, engine, site)
+    profile: &str,
+) {
+    browser(cmd, engine, site, profile);
 }
 
-pub(crate) fn authorize(site: &str) {
+pub(crate) fn authorize(site: &str, profile: String) {
     let mut sites = AUTHORIZED.lock().unwrap();
-    if !sites.iter().any(|s| s == site) {
-        sites.push(site.to_owned());
-    }
+    sites.retain(|(s, _)| s != site);
+    sites.push((site.into(), profile));
 }
 
 pub(crate) fn for_site(cmd: &mut std::process::Command, engine: crate::Engine, url: &str) {
     if let Ok(site) = crate::host(url) {
-        if AUTHORIZED.lock().unwrap().contains(&site) {
-            browser(cmd, engine, &site);
+        if let Some((_, profile)) = AUTHORIZED.lock().unwrap().iter().find(|(s, _)| s == &site) {
+            browser(cmd, engine, &site, profile);
         }
     }
 }

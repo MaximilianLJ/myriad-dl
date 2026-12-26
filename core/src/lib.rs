@@ -132,16 +132,16 @@ impl Engine {
         if let Some(source) = read(&result) {
             return Ok(Some(source));
         }
-        let mut retry = self.probe_command();
-        if !session::retry(&mut retry, self, site, &result.stderr) {
-            return Ok(None);
+        for profile in session::retries(self, site, &result.stderr) {
+            let mut retry = self.probe_command();
+            session::retry(&mut retry, self, site, &profile);
+            let result = retry.arg("--").arg(url).output()?;
+            if let Some(source) = read(&result) {
+                session::authorize(site, profile);
+                return Ok(Some(source));
+            }
         }
-        let result = retry.arg("--").arg(url).output()?;
-        let source = read(&result);
-        if source.is_some() {
-            session::authorize(site);
-        }
-        Ok(source)
+        Ok(None)
     }
 }
 
