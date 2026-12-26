@@ -32,6 +32,16 @@ pub struct Request {
 }
 
 impl Request {
+    fn use_app_folder(&mut self) {
+        if !self
+            .directory
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Myriad-DL"))
+        {
+            self.directory.push("Myriad-DL");
+        }
+    }
+
     fn destination(&self) -> Result<PathBuf, String> {
         let mut path = self.directory.clone();
         if self.source_folder {
@@ -160,9 +170,12 @@ impl Queue {
         self.enqueue(request).map(|_| ())
     }
 
-    pub fn enqueue(&self, request: Request) -> Result<i64, String> {
+    pub fn enqueue(&self, mut request: Request) -> Result<i64, String> {
         host(&request.source.url)?;
         request.validate_filters()?;
+        if crate::history::setting("app_folder") == "on" {
+            request.use_app_folder();
+        }
         let path = request.destination()?;
         if !matches!(
             request.format.as_str(),
@@ -597,6 +610,16 @@ mod tests {
                 .join("YouTube")
                 .join("Mix _ 2026")
         );
+        request.use_app_folder();
+        request.use_app_folder();
+        assert_eq!(
+            request.destination().unwrap(),
+            PathBuf::from("downloads")
+                .join("Myriad-DL")
+                .join("YouTube")
+                .join("Mix _ 2026")
+        );
+        request.directory = PathBuf::from("downloads");
         request.source_folder = false;
         assert_eq!(
             request.destination().unwrap(),

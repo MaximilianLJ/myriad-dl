@@ -54,7 +54,8 @@ fn preference(key: String, value: Option<String>) -> Result<String, String> {
                     "" | "MP3" | "M4A" | "MP4" | "WebM" | "MKV" | "FLAC" | "WAV" | "Opus"
                 )
             }) => {}
-        "gpu" | "warning" if value.as_deref().is_none_or(|v| matches!(v, "on" | "off")) => (),
+        "gpu" | "warning" | "app_folder"
+            if value.as_deref().is_none_or(|v| matches!(v, "on" | "off")) => {}
         "quality"
             if value.as_deref().is_none_or(|v| {
                 matches!(

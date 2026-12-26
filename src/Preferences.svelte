@@ -16,6 +16,7 @@
   let profile = $state("");
   let message = $state("");
   let gpu = $state(true);
+  let appFolder = $state(false);
   let installed = $state(false);
   let update = $state("");
   let updating = $state(false);
@@ -93,6 +94,7 @@
       installed = await invoke<boolean>("installed");
       quality = Number(await invoke<string>("preference", {key:"quality"}));
       standard = await invoke<string>("preference", {key:"format"});
+      appFolder = await invoke<string>("preference", {key:"app_folder"}) === "on";
       gpu = await invoke<string>("preference", {key:"gpu"}) !== "off";
       warning = await invoke<string>("preference", {key:"warning"}) !== "off";
       speed = Number(await invoke<string>("preference", {key:"speed"}));
@@ -110,6 +112,10 @@
   </div>
 {/if}
 <h1>Downloads</h1>
+<label class="flex items-center gap-2 mb-4" title="Save new downloads under Myriad-DL inside the selected destination, before source, account or playlist folders.">
+  <input type="checkbox" bind:checked={appFolder} onchange={() => preference("app_folder", appFolder ? "on" : "off")} />
+  Create Myriad-DL folder
+</label>
 <div class="flex flex-wrap gap-5">
 <label class="flex items-center gap-2 mb-4" title="Default for compatible yt-dlp downloads. Conversion requires FFmpeg. Audio formats extract the audio track.">
   Default format
