@@ -30,6 +30,7 @@ pub struct Job {
     pub id: i64,
     title: String,
     pub status: String,
+    retryable: bool,
     total: Option<i64>,
     completed: i64,
     file: String,
@@ -60,10 +61,12 @@ impl Queue {
         let mut stmt = db
             .prepare("SELECT id,title,status,total,completed,file,transfer FROM queue ORDER BY id")
             .map_err(|_| "Cannot read queue.")?;
+        let requests = self.0.lock().unwrap();
         let rows = stmt
             .query_map([], |r| {
                 Ok(Job {
                     id: r.get(0)?,
+                    retryable: requests.contains_key(&r.get(0)?),
                     title: r.get(1)?,
                     status: r.get(2)?,
                     total: r.get(3)?,
@@ -172,6 +175,7 @@ impl Queue {
             }
             let mut job = Job {
                 id,
+                retryable: true,
                 title: request.source.title.clone(),
                 status: "Downloading".into(),
                 total,
@@ -471,6 +475,7 @@ mod tests {
             INSERT INTO queue(id,status) VALUES (1,'Cancelled');").unwrap();
         let job = Job {
             id: 1,
+            retryable: false,
             title: "test".into(),
             status: "Downloading".into(),
             total: None,
@@ -484,6 +489,7 @@ mod tests {
     fn progress_requires_known_total() {
         let mut job = Job {
             id: 0,
+            retryable: false,
             title: String::new(),
             status: String::new(),
             total: None,

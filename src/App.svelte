@@ -24,6 +24,7 @@
   type Job = {
     id: number; status: string; title: string; total: number | null;
     completed: number; file: string; transfer: number | null;
+    retryable: boolean;
   };
 
   const pages = [
@@ -110,9 +111,10 @@
   let submitting = $state(false);
   let revision = 0;
   let timer: ReturnType<typeof setTimeout>;
-  const completed = $derived(jobs.reduce((sum, job) => sum + job.completed, 0));
-  const total = $derived(jobs.every(job => job.total !== null)
-    ? jobs.reduce((sum, job) => sum + (job.total ?? 0), 0) : null);
+  const activeJobs = $derived(jobs.filter(job => ["Complete", "Downloading", "Queued"].includes(job.status)));
+  const completed = $derived(activeJobs.reduce((sum, job) => sum + job.completed, 0));
+  const total = $derived(activeJobs.every(job => job.total !== null)
+    ? activeJobs.reduce((sum, job) => sum + (job.total ?? 0), 0) : null);
 
   onMount(() => {
     downloadDir().then(path => { if (!batch.directory) batch.directory = path; }).catch(() => {});
@@ -332,10 +334,12 @@
         <h2>Queue</h2><span class="count">{jobs.length}</span>
       </div>
       {#if jobs.length}
+        {#if activeJobs.length}
         <div class="summary">
           <div class="flex justify-between"><strong>Overall progress</strong>{completed} / {total ?? "?"} files {total ? Math.floor(100 * completed / total) + "%" : ""}</div>
           <progress aria-label="Overall progress" value={total ? completed / total : undefined}></progress>
         </div>
+        {/if}
         {#each jobs.slice().reverse() as job (job.id)}
           <article>
             <strong class="block truncate" title={job.title}>{job.title}</strong>
@@ -351,7 +355,7 @@
             {/if}
             {#if ["Downloading", "Queued"].includes(job.status)}
               <button class="link" onclick={() => control("cancel", job.id)}>Cancel</button>
-            {:else if job.status !== "Complete"}
+            {:else if job.status !== "Complete" && job.retryable}
               <button class="link" onclick={() => control("retry", job.id)}>Retry</button>
             {/if}
           </article>
