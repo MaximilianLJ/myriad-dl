@@ -24,6 +24,8 @@ pub struct Source {
     pub account: Option<String>,
     pub total: Option<usize>,
     pub types: Vec<String>,
+    pub heights: Vec<u64>,
+    pub dated: bool,
 }
 
 impl Engine {
@@ -150,6 +152,8 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
         account: None,
         total: None,
         types: vec![],
+        heights: vec![],
+        dated: false,
     };
     match engine {
         Engine::YtDlp => {
@@ -166,12 +170,33 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
             }
             source.title = field(data, &["title", "id"])?;
             source.account = field(data, &["channel", "uploader", "creator"]);
+            source.dated = data["upload_date"].is_string() || data["entries"].is_array();
+            if let Some(formats) = data["formats"].as_array() {
+                source.heights = formats
+                    .iter()
+                    .filter_map(|f| f["height"].as_u64())
+                    .filter(|h| *h > 0)
+                    .collect();
+                source.heights.sort_unstable_by(|a, b| b.cmp(a));
+                source.heights.dedup();
+            }
             let audio_only = data["vcodec"] == "none"
                 || kind(data["ext"].as_str().unwrap_or_default()) == "Audio";
             if !audio_only {
                 source.types.push("Videos".into());
             }
-            if audio_only || data["acodec"] != "none" {
+            if audio_only
+                || data["acodec"].is_null()
+                    && data["vcodec"].is_null()
+                    && kind(data["ext"].as_str().unwrap_or_default()) == "Videos"
+                || data["acodec"].is_string() && data["acodec"] != "none"
+                || data["entries"].is_array()
+                || data["formats"].as_array().is_some_and(|formats| {
+                    formats
+                        .iter()
+                        .any(|f| f["acodec"].is_string() && f["acodec"] != "none")
+                })
+            {
                 source.types.push("Audio".into());
             }
         }

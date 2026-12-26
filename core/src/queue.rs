@@ -8,16 +8,28 @@ use std::{
     thread,
 };
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Request {
     pub source: Source,
     pub directory: PathBuf,
     pub subfolder: bool,
     pub types: Vec<String>,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub height: Option<u64>,
+    #[serde(default)]
+    pub after: String,
+    #[serde(default)]
+    pub before: String,
 }
 
 #[derive(Clone, Serialize)]
 pub struct Job {
+    #[serde(skip)]
+    request: Option<Request>,
+    #[serde(skip)]
+    process: Option<Arc<Mutex<std::process::Child>>>,
     id: usize,
     title: String,
     status: String,
@@ -32,11 +44,69 @@ pub struct Queue(Arc<Mutex<Vec<Job>>>);
 
 impl Queue {
     pub fn list(&self) -> Vec<Job> {
-        self.0.lock().unwrap().clone()
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|j| j.status != "Cleared")
+            .cloned()
+            .collect()
+    }
+
+    pub fn clear(&self) {
+        for job in self.0.lock().unwrap().iter_mut() {
+            if job.status == "Complete" {
+                job.status = "Cleared".into();
+                job.request = None;
+            }
+        }
+    }
+
+    pub fn cancel(&self, id: usize) -> Result<(), String> {
+        let mut jobs = self.0.lock().unwrap();
+        let job = jobs.get_mut(id).ok_or("Unknown job.")?;
+        if !matches!(job.status.as_str(), "Queued" | "Downloading") {
+            return Err("Job is no longer active.".into());
+        }
+        if let Some(process) = &job.process {
+            process
+                .lock()
+                .unwrap()
+                .kill()
+                .map_err(|_| "Could not stop the download.")?;
+        }
+        job.status = "Cancelled".into();
+        Ok(())
+    }
+
+    pub fn retry(&self, id: usize) -> Result<(), String> {
+        let request = self
+            .0
+            .lock()
+            .unwrap()
+            .get(id)
+            .filter(|j| !matches!(j.status.as_str(), "Complete" | "Queued" | "Downloading"))
+            .and_then(|j| j.request.clone())
+            .ok_or("Job cannot be retried.")?;
+        self.enqueue(request)
     }
 
     pub fn enqueue(&self, request: Request) -> Result<(), String> {
         host(&request.source.url)?;
+        if !matches!(request.format.as_str(), "" | "MP3" | "M4A" | "MP4" | "WebM")
+            || request
+                .height
+                .is_some_and(|h| !request.source.heights.contains(&h))
+            || [&request.after, &request.before].iter().any(|d| {
+                !d.is_empty()
+                    && (!request.source.dated
+                        || d.len() != 10
+                        || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+            })
+            || request.source.engine == Engine::GalleryDl && !request.format.is_empty()
+        {
+            return Err("Unsupported download option.".into());
+        }
         if !request.directory.is_absolute() {
             return Err("Choose an absolute destination folder.".into());
         }
@@ -50,10 +120,15 @@ impl Queue {
         let mut jobs = self.0.lock().unwrap();
         let id = jobs.len();
         jobs.push(Job {
+            request: Some(request.clone()),
+            process: None,
             id,
             title: request.source.title.clone(),
             status: "Queued".into(),
-            total: if request.types.is_empty() || request.source.types.len() == 1 {
+            total: if request.after.is_empty()
+                && request.before.is_empty()
+                && (request.types.is_empty() || request.source.types.len() == 1)
+            {
                 request.source.total
             } else {
                 None
@@ -66,6 +141,9 @@ impl Queue {
         thread::spawn(move || {
             loop {
                 let mut jobs = queue.0.lock().unwrap();
+                if jobs[id].status == "Cancelled" {
+                    return;
+                }
                 if jobs.iter().filter(|j| j.status == "Downloading").count() < 2
                     && jobs
                         .iter()
@@ -78,11 +156,16 @@ impl Queue {
                 drop(jobs);
                 thread::sleep(std::time::Duration::from_millis(150));
             }
-            let result = download(request, |line| queue.0.lock().unwrap()[id].progress(line));
+            let result = download(request, &queue, id);
             let mut jobs = queue.0.lock().unwrap();
             let job = &mut jobs[id];
+            job.process = None;
+            if job.status == "Cancelled" {
+                return;
+            }
             job.status = match result {
                 Ok(()) if job.completed > 0 => {
+                    job.request = None;
                     job.total = Some(job.completed);
                     "Complete".into()
                 }
@@ -126,31 +209,34 @@ impl Job {
     }
 }
 
-fn download(request: Request, mut progress: impl FnMut(&str)) -> Result<(), String> {
-    let source = request.source;
-    let mut path = request.directory;
+fn download(request: Request, queue: &Queue, id: usize) -> Result<(), String> {
+    let source = &request.source;
+    let mut path = request.directory.clone();
     if request.subfolder {
         if let Some(name) = &source.account {
             path.push(folder(name));
         }
     }
     std::fs::create_dir_all(&path).map_err(|_| "Cannot create destination folder.")?;
-    let mut cmd = source
-        .engine
-        .download_command(&source, &request.types, &path)?;
+    let mut cmd = source.engine.download_command(&request, &path)?;
+    let mut jobs = queue.0.lock().unwrap();
+    if jobs[id].status == "Cancelled" {
+        return Ok(());
+    }
     let mut child = cmd
         .arg("--")
-        .arg(source.url)
+        .arg(&source.url)
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| "Cannot start downloader.")?;
-    for line in BufReader::new(child.stdout.take().unwrap())
-        .lines()
-        .map_while(Result::ok)
-    {
-        progress(&line);
+    let output = child.stdout.take().unwrap();
+    let child = Arc::new(Mutex::new(child));
+    jobs[id].process = Some(child.clone());
+    drop(jobs);
+    for line in BufReader::new(output).lines().map_while(Result::ok) {
+        queue.0.lock().unwrap()[id].progress(&line);
     }
-    if child.wait().is_ok_and(|s| s.success()) {
+    if child.lock().unwrap().wait().is_ok_and(|s| s.success()) {
         Ok(())
     } else {
         Err("Download failed. Check access and installed tools.".into())
@@ -160,11 +246,12 @@ fn download(request: Request, mut progress: impl FnMut(&str)) -> Result<(), Stri
 impl Engine {
     fn download_command(
         self,
-        source: &Source,
-        types: &[String],
+        request: &Request,
         path: &std::path::Path,
     ) -> Result<std::process::Command, String> {
         let mut cmd = self.command();
+        let types = &request.types;
+        let source = &request.source;
         match self {
             Engine::YtDlp => {
                 cmd.args([
@@ -188,11 +275,32 @@ impl Engine {
                     cmd.arg("--ffmpeg-location")
                         .arg(super::packages::binary("ffmpeg"));
                 }
-                if types == ["Audio"] && source.types.contains(&"Videos".to_string()) {
+                if !request.after.is_empty() {
+                    cmd.args(["--dateafter", &request.after.replace('-', "")]);
+                }
+                if !request.before.is_empty() {
+                    cmd.args(["--datebefore", &request.before.replace('-', "")]);
+                }
+                if let Some(height) = request.height {
+                    cmd.args(["-S", &format!("res:{height}")]);
+                }
+                if types == &["Audio"]
+                    && (source.types.contains(&"Videos".to_string()) || !request.format.is_empty())
+                {
                     if !ffmpeg {
                         return Err("Audio extraction requires FFmpeg.".into());
                     }
-                    cmd.args(["-x", "--audio-format", "best"]);
+                    let audio = if request.format.is_empty() {
+                        "best".into()
+                    } else {
+                        request.format.to_lowercase()
+                    };
+                    cmd.args(["-x", "--audio-format", &audio]);
+                } else if !request.format.is_empty() {
+                    if !ffmpeg {
+                        return Err("Changing container requires FFmpeg.".into());
+                    }
+                    cmd.args(["--remux-video", &request.format.to_lowercase()]);
                 } else if !ffmpeg {
                     cmd.args(["-f", "best"]);
                 }
@@ -227,6 +335,8 @@ mod tests {
     #[test]
     fn progress_requires_known_total() {
         let mut job = Job {
+            request: None,
+            process: None,
             id: 0,
             title: String::new(),
             status: String::new(),

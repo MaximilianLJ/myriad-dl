@@ -17,6 +17,19 @@ fn enqueue(queue: State<'_, Queue>, request: Request) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn control(queue: State<'_, Queue>, action: String, id: usize) -> Result<(), String> {
+    match action.as_str() {
+        "cancel" => queue.cancel(id),
+        "retry" => queue.retry(id),
+        "clear" => {
+            queue.clear();
+            Ok(())
+        }
+        _ => Err("Invalid queue action.".into()),
+    }
+}
+
+#[tauri::command]
 fn jobs(queue: State<'_, Queue>) -> Vec<Job> {
     queue.list()
 }
@@ -49,7 +62,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            analyze, enqueue, jobs, tools, install, upstream
+            analyze, enqueue, jobs, tools, install, upstream, control
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start Myriad-DL");

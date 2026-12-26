@@ -57,6 +57,13 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 5px
 .packages strong { margin: 0; }
 .packages p { margin: 10px 0; }
 .packages .link { padding: 6px 0; color: var(--accent); }
+.link { color: var(--accent); padding: 6px 0; }
+.subdued { opacity: .7; }
+.subdued:focus-within { opacity: 1; }
+button.preview { border: 1px solid var(--border); min-height: 60px; margin: 0 0 10px; }
+button.preview.active { background: #75c9ff19; border-color: #5897b7; }
+.workspace > .preview { min-height: 42px; margin: 6px 0; }
+.workspace .field + label { margin-top: 16px; }
 @media (max-width: 920px) {
   main { padding: 18px; gap: 14px; }
   section, aside { padding: 18px; }

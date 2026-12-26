@@ -12,7 +12,13 @@
   type Source = {
     url: string; engine: string; title: string; site: string;
     account: string | null; total: number | null; types: string[];
+    dated: boolean; heights: number[];
   };
+  type Options = {
+    directory: string; subfolder: boolean; types: string[];
+    format: string; height: number | null; after: string; before: string;
+  };
+  type Draft = { source: Source; override?: Options };
   type Job = {
     id: number; status: string; title: string; total: number | null;
     completed: number; file: string; transfer: number | null;
@@ -29,11 +35,18 @@
   };
   let page = $state("Download");
   let url = $state("");
-  let directory = $state("");
-  let subfolder = $state(true);
-  let source = $state<Source>();
-  let types = $state<string[]>([]);
+  let batch = $state<Options>({ directory: "", subfolder: true, types: [], format: "", height: null, after: "", before: "" });
+  let drafts = $state<Draft[]>([]);
+  let current = $state(-1);
   let tools = $state<Package[]>([]);
+  const source = $derived(drafts[current]?.source ?? (drafts.length === 1 ? drafts[0].source : undefined));
+  const options = $derived(drafts[current]?.override ?? batch);
+  const choices = $derived(source?.types ?? [...new Set(drafts.flatMap(d => d.source.types))]);
+  const audio = $derived(options.types.length === 1 && options.types[0] === "Audio");
+  const ffmpeg = $derived(tools.find(t => t.name === "FFmpeg"));
+  const formats = $derived(source?.engine === "yt-dlp" && ffmpeg?.version
+    ? audio || !source.types.includes("Videos") ? ["MP3", "M4A"] : ["MP4", "WebM"] : []);
+  let search = $state("");
   let installing = $state("");
   let installError = $state("");
   let jobs = $state<Job[]>([]);
@@ -47,7 +60,7 @@
     ? jobs.reduce((sum, job) => sum + (job.total ?? 0), 0) : null);
 
   onMount(() => {
-    downloadDir().then(path => directory = path).catch(() => directory = "");
+    downloadDir().then(path => { if (!batch.directory) batch.directory = path; }).catch(() => {});
     checkTools();
     const refresh = setInterval(async () => {
       jobs = await invoke<Job[]>("jobs");
@@ -70,51 +83,82 @@
   }
 
   function detect(value: string) {
-    const current = ++revision;
+    const probe = ++revision;
     clearTimeout(timer);
     url = value;
-    source = undefined;
-    types = [];
     error = "";
     scanning = !!url.trim();
     if (!scanning) return;
     timer = setTimeout(async () => {
       try {
         const result = await invoke<Source>("analyze", { url: value.trim() });
-        if (revision === current) source = result;
+        if (revision === probe) {
+          if (!drafts.some(d => d.source.url === result.url)) {
+            if (drafts.length === 1 && (batch.format || batch.height || batch.before || batch.after)) {
+              drafts[0].override ??= { ...batch };
+              batch.format = batch.before = batch.after = "";
+              batch.height = null;
+            }
+            drafts.push({ source: result });
+          }
+          url = "";
+          if (drafts.length > 1) current = -1;
+          search = "";
+        }
       } catch (reason) {
-        if (revision === current) error = String(reason);
+        if (revision === probe) error = String(reason);
       } finally {
-        if (revision === current) scanning = false;
+        if (revision === probe) scanning = false;
       }
     }, 450);
   }
 
   function selected(type: string) {
-    return type === "All" ? !types.length : types.includes(type);
+    return type === "All" ? !options.types.length : options.types.includes(type);
   }
 
   function select(type: string) {
-    if (type === "All") types = [];
-    else if (types.includes(type)) types = types.filter(item => item !== type);
-    else types = [...types, type];
+    if (type === "All") options.types = [];
+    else if (options.types.includes(type)) options.types = options.types.filter(item => item !== type);
+    else options.types = [...options.types, type];
+    options.format = "";
+    search = "";
+    options.height = null;
   }
 
   async function browse() {
     try {
       const result = await open({ directory: true, multiple: false });
-      if (typeof result === "string") directory = result;
+      if (typeof result === "string") options.directory = result;
     } catch (reason) { error = String(reason); }
   }
 
   async function submit() {
     submitting = true;
     try {
-      await invoke("enqueue", { request: { source, directory, subfolder, types } });
+      while (drafts.length) {
+        const draft = drafts[0];
+        const settings = draft.override ?? batch;
+        const types = settings.types.filter(t => draft.source.types.includes(t));
+        if (!settings.types.length || types.length) {
+          await invoke("enqueue", { request: { source: draft.source, ...settings, types } });
+        }
+        drafts.shift();
+        current = -1;
+      }
+      batch.types = [];
+      batch.format = batch.before = batch.after = "";
+      batch.height = null;
+      search = "";
       detect("");
       jobs = await invoke<Job[]>("jobs");
     } catch (reason) { error = String(reason); }
     finally { submitting = false; }
+  }
+
+  async function control(action: string, id = 0) {
+    try { await invoke("control", { action, id }); }
+    catch (reason) { error = String(reason); }
   }
 </script>
 
@@ -133,8 +177,24 @@
   {#if page === "Download"}
     <section class="workspace">
       <h1>Download</h1>
+      {#each drafts as draft, index}
+        <div class="flex items-center gap-2">
+          <button class={["preview", "min-w-0 flex-1 text-left", { active: current === index }]}
+            onclick={() => { current = index; search = ""; draft.override ??= { ...batch, types: batch.types.filter(t => draft.source.types.includes(t)) }; }}>
+            <div class="min-w-0 flex-1">
+              <strong class="block truncate">{draft.source.title}</strong>
+              <div class="details flex items-center gap-2">
+                {#if draft.source.account}<UserRound size={14} /><span class="truncate">{draft.source.account}</span> · {/if}
+                {draft.source.site} · {draft.source.engine}
+              </div>
+            </div>
+            <span class="ready"><CircleCheck size={16}/> {draft.override ? "Custom" : "Ready"}</span>
+          </button>
+          <button aria-label="Remove source" onclick={() => { drafts.splice(index, 1); current = -1; search = ""; }}><X size={16}/></button>
+        </div>
+      {/each}
       <label for="url">Source URL</label>
-      <div class="field">
+      <div class={["field", { subdued: drafts.length && !url }]}>
         <Link2 size={19} />
         <input id="url" value={url} oninput={event => detect(event.currentTarget.value)}
           disabled={submitting} placeholder="Paste a link to a video, gallery or channel" />
@@ -147,42 +207,67 @@
           <LoaderCircle class="animate-spin" size={18} /> Analyzing source…
         {:else if error}
           <span class="error">{error}</span>
-        {:else if source}
-          <div class="min-w-0 flex-1">
-            <strong class="block truncate" title={source.title}>{source.title}</strong>
-            <div class="details flex items-center gap-2">
-              {#if source.account}<UserRound size={14} /><span class="truncate">{source.account}</span> · {/if}
-              {source.site} · {source.engine}
-            </div>
-          </div>
-          <span class="ready"><CircleCheck size={16}/> Ready</span>
+        {:else if current >= 0}
+          <button class="link" onclick={() => { drafts[current].override = undefined; current = -1; }}>Use batch settings</button>
+          <button class="link" onclick={() => current = -1}>Edit batch</button>
+        {:else if drafts.length}
+          <strong>Batch settings</strong>
         {:else}
           <span>Source details will appear here.</span>
         {/if}
       </div>
       <h2>Media type</h2>
       <div class="flex flex-wrap gap-2">
-        {#each ["All", ...(source?.types ?? [])] as type}
-          <button class={["choice", { active: selected(type) }]} aria-pressed={selected(type)} disabled={!source} onclick={() => select(type)}>
+        {#each ["All", ...choices] as type}
+          <button class={["choice", { active: selected(type) }]} aria-pressed={selected(type)} disabled={!drafts.length} onclick={() => select(type)}>
             {#if selected(type)}<Check size={15}/>{/if}{type}
           </button>
         {/each}
       </div>
+      {#if source?.engine === "yt-dlp"}
+        {#if formats.length}
+          <label for="format" class="mt-4">Format</label>
+          <div class="field">
+            <input id="format" list="formats" placeholder="Original" value={search || options.format}
+              oninput={event => { search = event.currentTarget.value; options.format = formats.includes(search) ? search : ""; }} />
+            <datalist id="formats"><option value="Original"></option>
+              {#each formats as format}<option value={format}></option>{/each}
+            </datalist>
+          </div>
+        {:else if ffmpeg?.installable}
+          <button class="link" onclick={() => install("FFmpeg")} disabled={!!installing}>
+            {installing ? "Installing…" : "Install FFmpeg for conversion"}
+          </button>
+        {/if}
+        {#if !audio && source.heights.length}
+          <label for="quality">Quality</label>
+          <select class="field w-full" id="quality" bind:value={options.height}>
+            <option value={null}>Best available</option>
+            {#each source.heights as height}<option value={height}>{height}p</option>{/each}
+          </select>
+        {/if}
+        {#if source.dated}
+          <div class="flex gap-3 mt-4">
+            <label>Date after<input class="field" type="date" bind:value={options.after}/></label>
+            <label>Date before<input class="field" type="date" bind:value={options.before}/></label>
+          </div>
+        {/if}
+      {/if}
       <label for="destination">Destination</label>
       <div class="flex gap-2">
         <div class="field flex-1">
-          <input id="destination" bind:value={directory} placeholder="Select a folder" />
+          <input id="destination" bind:value={options.directory} placeholder="Select a folder" />
         </div>
         <button class="choice" onclick={browse}><FolderOpen size={17} /> Browse</button>
       </div>
       <label class="folder flex items-start gap-3">
-        <input type="checkbox" bind:checked={subfolder} />
+        <input type="checkbox" bind:checked={options.subfolder} />
         <span>Create account folder
           <small>Automatically creates a subfolder named after the detected account or channel.</small>
         </span>
       </label>
-      <button class="primary" disabled={!source || !directory.trim() || submitting} onclick={submit}>
-        <ArrowDownToLine size={18} /> Download
+      <button class="primary" disabled={!drafts.length || !options.directory.trim() || submitting || scanning} onclick={submit}>
+        <ArrowDownToLine size={18} /> {drafts.length > 1 ? "Download batch" : "Download"}
       </button>
     </section>
     <aside>
@@ -191,7 +276,7 @@
       </div>
       {#if jobs.length}
         <div class="summary">
-          <div class="flex justify-between"><strong>Overall progress</strong>{completed} / {total ?? "?"} files</div>
+          <div class="flex justify-between"><strong>Overall progress</strong>{completed} / {total ?? "?"} files {total ? Math.floor(100 * completed / total) + "%" : ""}</div>
           <progress aria-label="Overall progress" value={total ? completed / total : undefined}></progress>
         </div>
         {#each jobs.slice().reverse() as job (job.id)}
@@ -199,7 +284,7 @@
             <strong class="block truncate" title={job.title}>{job.title}</strong>
             <div class="flex justify-between gap-2">
               <span class={{ ready: job.status === "Complete" }}>{job.status}</span>
-              <span class="shrink-0">{job.completed} / {job.total ?? "?"}</span>
+              <span class="shrink-0">{job.completed} / {job.total ?? "?"} {job.total ? Math.floor(100 * job.completed / job.total) + "%" : ""}</span>
             </div>
             <progress aria-label="Source progress" value={job.total ? job.completed / job.total : undefined}></progress>
             <small class="truncate" title={job.file}>{job.file}</small>
@@ -207,8 +292,14 @@
               <progress aria-label="File transfer" value={job.transfer ?? undefined}></progress>
               {#if job.transfer !== null}{Math.floor(job.transfer * 100)}%{/if}
             {/if}
+            {#if ["Downloading", "Queued"].includes(job.status)}
+              <button class="link" onclick={() => control("cancel", job.id)}>Cancel</button>
+            {:else if job.status !== "Complete"}
+              <button class="link" onclick={() => control("retry", job.id)}>Retry</button>
+            {/if}
           </article>
         {/each}
+        {#if jobs.some(j => j.status === "Complete")}<button class="link" onclick={() => control("clear")}>Clear completed</button>{/if}
       {:else}
         <div class="empty"><Layers size={36}/><strong>Queue is empty</strong></div>
       {/if}
