@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "targets": ["appimage", "deb", "rpm"],
+    "icon": ["icons/icon.png"]
+  }
+}
