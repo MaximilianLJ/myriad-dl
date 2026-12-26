@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.2
+
+Early development prerelease for Windows 11 x64. The app and CLI report version 0.2.0.
+
+- Check GitHub for newer app versions in installed Windows copies and open the verified installer from Settings.
+- Reuse installed CLI tools, check for engine updates and select missing optional integrations in the Windows installer.
+- Group downloads by platform and playlist, preview thumbnails and count accessible media in the background. Set date and media filters, choose source and account folders, and customize collection warnings.
+- Search, filter and clear history. Remove queue entries, clear prepared sources and cancel the whole queue.
+- Use automatic Firefox sign-in retries with a selected profile, scan for Screenbox and choose a per-transfer speed limit.
+- Adjust Windows GPU acceleration for the interface. The expanded layout uses more space on larger screens.
+- Added the CLI plan command and updated the agent skill.
+
+### Installation
+
+Run the Windows installer or extract the portable archive with WebView2Loader.dll beside the app. Open Settings to check detected engines. Extract the CLI separately. See the [skill installation instructions](https://github.com/MaximilianLJ/myriad-dl/blob/v0.2/README.md#install-the-agent-skill).
+
+### Limitations
+
+Counts depend on the source and access permissions. Spotify playlists produce metadata manifests. Speed limits apply to yt-dlp, gallery-dl, aria2 and N_m3u8DL-RE. Store app playback and live authenticated sources need further testing. The Windows builds are unsigned.
+
+Myriad-DL is GPL-3.0-or-later. Download tools are installed separately. See [third-party notices](https://github.com/MaximilianLJ/myriad-dl/blob/v0.2/THIRD_PARTY_NOTICES.md).
+
+Encountered a bug? Please report it through [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues). Include your operating system, application version, relevant logs and reproduction steps. Never include authentication cookies, credentials or private account data.
+
+Linux support is experimental. The available packages have not been comprehensively tested across distributions. Please report compatibility issues, installation problems and unexpected behaviour through GitHub Issues.
+
 ## v0.1.5
 
 Early development release for Windows 11 x64. Linux packages are experimental.

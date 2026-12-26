@@ -24,14 +24,28 @@ pub fn data_dir() -> Result<PathBuf, String> {
 pub fn database() -> Result<Connection, String> {
     let db =
         Connection::open(data_dir()?.join("myriad.sqlite")).map_err(|_| "Cannot open database.")?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS history (
-        id INTEGER PRIMARY KEY, path TEXT UNIQUE, title TEXT, account TEXT, size INTEGER, duration REAL, saved INTEGER
+    if db
+        .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+        .unwrap_or_default()
+        >= 1
+    {
+        return Ok(db);
+    }
+    db.execute_batch("BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS history (
+        id INTEGER PRIMARY KEY, path TEXT UNIQUE, title TEXT, account TEXT, size INTEGER, duration REAL, saved INTEGER, site TEXT
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS queue (
       id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL, total INTEGER,
       completed INTEGER DEFAULT 0, file TEXT DEFAULT '', transfer REAL, heartbeat INTEGER DEFAULT (unixepoch())
     );")
+        .map_err(|_| "Cannot initialize database.")?;
+    if db.prepare("SELECT site FROM history LIMIT 0").is_err() {
+        db.execute("ALTER TABLE history ADD COLUMN site TEXT", [])
+            .map_err(|_| "Cannot migrate history.")?;
+    }
+    db.execute_batch("PRAGMA user_version=1; COMMIT")
         .map_err(|_| "Cannot initialize database.")?;
     Ok(db)
 }
@@ -45,17 +59,29 @@ pub struct Entry {
     pub size: i64,
     pub duration: Option<f64>,
     pub saved: i64,
+    pub site: Option<String>,
+    pub category: &'static str,
 }
 
 pub fn list() -> Result<Vec<Entry>, String> {
     let db = database()?;
-    let mut statement = db.prepare("SELECT id, path, title, account, size, duration, saved FROM history ORDER BY saved DESC,id DESC")
+    let mut statement = db.prepare("SELECT id, path, title, account, size, duration, saved, site FROM history ORDER BY saved DESC,id DESC")
         .map_err(|_| "Cannot read history.")?;
     let rows = statement
         .query_map([], |r| {
+            let path: String = r.get(1)?;
+            let category = crate::kind(
+                &Path::new(&path)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_lowercase(),
+            );
             Ok(Entry {
                 id: r.get(0)?,
-                path: r.get(1)?,
+                path,
+                category,
+                site: r.get(7)?,
                 title: r.get(2)?,
                 account: r.get(3)?,
                 size: r.get(4)?,
@@ -66,6 +92,32 @@ pub fn list() -> Result<Vec<Entry>, String> {
         .map_err(|_| "Cannot read history.")?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|_| "Invalid history record.".into())
+}
+
+pub fn remove(id: Option<i64>, file: Option<String>) -> Result<(), String> {
+    let mut db = database()?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|_| "History is busy.")?;
+    if let Some(id) = id {
+        if let Some(expected) = file {
+            let path: String = tx
+                .query_row("SELECT path FROM history WHERE id=?", [id], |r| r.get(0))
+                .map_err(|_| "Missing history entry.")?;
+            if path != expected || !Path::new(&path).is_absolute() || !Path::new(&path).is_file() {
+                return Err("File unavailable or changed.".into());
+            }
+            std::fs::remove_file(path).map_err(|_| "Could not delete the file.")?;
+        }
+        tx.execute("DELETE FROM history WHERE id=?", [id])
+            .map_err(|_| "Cannot remove entry.")?;
+    } else if file.is_none() {
+        tx.execute("DELETE FROM history", [])
+            .map_err(|_| "Cannot clear history.")?;
+    } else {
+        return Err("Select one file.".into());
+    }
+    tx.commit().map_err(|_| "Cannot save history.".into())
 }
 
 pub fn path(id: i64) -> Result<String, String> {
@@ -107,6 +159,10 @@ fn tool(name: &str) -> Command {
 }
 
 pub fn record(path: &str, source: &crate::Source) -> Result<(), String> {
+    record_in(&database()?, path, source)
+}
+
+pub(crate) fn record_in(db: &Connection, path: &str, source: &crate::Source) -> Result<(), String> {
     let file = Path::new(path);
     let size = i64::try_from(file.metadata().map_err(|_| "Missing saved file.")?.len())
         .map_err(|_| "File too large.")?;
@@ -139,9 +195,9 @@ pub fn record(path: &str, source: &crate::Source) -> Result<(), String> {
     } else {
         None
     };
-    database()?.execute("INSERT INTO history(path,title,account,size,duration,saved) VALUES (?,?,?,?,?,unixepoch())
-         ON CONFLICT(path) DO UPDATE SET title=excluded.title,account=excluded.account,size=excluded.size,duration=excluded.duration,saved=excluded.saved",
-        params![path,source.title,source.account,size,duration]).map_err(|_|"Cannot record history.")?;
+    db.execute("INSERT INTO history(path,title,account,size,duration,saved,site) VALUES (?,?,?,?,?,unixepoch(),?)
+         ON CONFLICT(path) DO UPDATE SET title=excluded.title,account=excluded.account,size=excluded.size,duration=excluded.duration,saved=excluded.saved,site=excluded.site",
+        params![path,source.title,source.account,size,duration,crate::platform(&source.site)]).map_err(|_|"Cannot record history.")?;
     Ok(())
 }
 
@@ -150,6 +206,11 @@ pub fn preview(id: i64) -> Option<Vec<u8>> {
     let ext = file.extension()?.to_str()?.to_ascii_lowercase();
     if !matches!(crate::kind(&ext), "Videos" | "Photos") {
         return None;
+    }
+    if matches!(ext.as_str(), "png" | "jpeg" | "jpg" | "webp")
+        && file.metadata().ok()?.len() < 1_000_000
+    {
+        return std::fs::read(file).ok();
     }
     let output = tool("ffmpeg")
         .args(["-v", "error", "-protocol_whitelist", "file", "-i"])
@@ -178,8 +239,50 @@ pub fn preview(id: i64) -> Option<Vec<u8>> {
     None
 }
 
+#[cfg(windows)]
+pub fn screenbox() -> Option<String> {
+    let result = tool("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-StartApps | Where-Object Name -eq 'Screenbox' | Select-Object -First 1).AppID",
+        ])
+        .output()
+        .ok()?;
+    store_id(&String::from_utf8_lossy(&result.stdout))
+}
+
+#[cfg(any(test, windows))]
+fn store_id(id: &str) -> Option<String> {
+    let id = id.trim();
+    if id.contains('!')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-!".contains(&b))
+    {
+        Some(format!("shell:AppsFolder\\{id}"))
+    } else {
+        None
+    }
+}
+
+#[test]
+fn accepts_registered_store_ids_only() {
+    assert_eq!(
+        store_id("Screenbox_123!App\r\n").as_deref(),
+        Some("shell:AppsFolder\\Screenbox_123!App")
+    );
+    assert!(store_id("bad!id /arg").is_none());
+    assert!(store_id("").is_none());
+}
+
 pub fn players() -> Vec<String> {
     let mut found = Vec::new();
+    #[cfg(windows)]
+    if let Some(id) = screenbox() {
+        found.push(id);
+    }
     #[cfg(windows)]
     let programs = [
         "vlc.exe",

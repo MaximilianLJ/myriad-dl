@@ -101,6 +101,7 @@ fn route(url: &str) -> Option<Source> {
         engine,
         url: clean.to_string(),
         site: host.to_string(),
+        platform: super::platform(host).into(),
         title: folder(name),
         account: account.map(str::to_owned),
         types: kinds.into_iter().map(str::to_owned).collect(),
@@ -111,6 +112,12 @@ fn route(url: &str) -> Option<Source> {
         },
         heights: vec![],
         dated: false,
+        collection: matches!(
+            segments.first(),
+            Some(&("playlist" | "album" | "collection"))
+        ) || account.is_some() && engine != Engine::TwitchDownloaderCli,
+        playlist: super::playlist(url),
+        previews: vec![],
     })
 }
 
@@ -459,6 +466,8 @@ fn metadata_and_chat_use_the_requested_output() {
         ),
     ] {
         let request = Request {
+            source_folder: false,
+            planned: false,
             source: route(url).unwrap(),
             directory: dir.path().to_owned(),
             subfolder: false,

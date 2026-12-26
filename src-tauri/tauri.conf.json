@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Myriad-DL",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "identifier": "io.github.maximilianlj.myriad-dl",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -11,6 +11,7 @@
   },
   "app": {
     "windows": [{
+      "create": false,
       "title": "Myriad-DL",
       "transparent": true,
       "width": 1080,
@@ -19,11 +20,12 @@
       "minHeight": 580
     }],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' blob: https://i.ytimg.com https://pbs.twimg.com; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
+    "windows": { "nsis": { "installerHooks": "installer.nsh" } },
     "resources": { "../skills/myriad-dl/SKILL.md": "skills/myriad-dl/SKILL.md" },
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],

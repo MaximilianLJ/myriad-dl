@@ -2,6 +2,7 @@
 pub mod history;
 mod optional;
 pub mod packages;
+pub mod planner;
 mod queue;
 pub mod session;
 pub mod theme;
@@ -30,12 +31,20 @@ pub struct Source {
     pub url: String,
     pub engine: Engine,
     pub site: String,
+    #[serde(default)]
+    pub platform: String,
     pub title: String,
     pub account: Option<String>,
     pub total: Option<usize>,
     pub types: Vec<String>,
     pub heights: Vec<u64>,
     pub dated: bool,
+    #[serde(default)]
+    pub collection: bool,
+    #[serde(default)]
+    pub playlist: bool,
+    #[serde(default)]
+    pub previews: Vec<String>,
 }
 
 impl Engine {
@@ -102,12 +111,18 @@ impl Engine {
                 "--dump-single-json",
                 "--flat-playlist",
                 "--playlist-end",
-                "101",
+                "1",
             ]),
-            Self::GalleryDl => cmd.args(["--dump-json", "--range", "1-101"]),
+            Self::GalleryDl => cmd.args(["--dump-json", "--range", "1-5"]),
             _ => return Ok(None),
         };
-        let result = cmd.arg("--").arg(url).output()?;
+        let mut result = cmd.arg("--").arg(url).stderr(Stdio::piped()).output()?;
+        if !result.status.success() && session::retry(&mut cmd, self, site, &result.stderr) {
+            result = cmd.output()?;
+            if result.status.success() {
+                session::authorize(site);
+            }
+        }
         if !result.status.success() {
             return Ok(None);
         }
@@ -169,12 +184,16 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
         url: url.into(),
         engine,
         site: site.into(),
+        platform: platform(site).into(),
         title: site.into(),
         account: None,
         total: None,
         types: vec![],
         heights: vec![],
         dated: false,
+        playlist: false,
+        collection: false,
+        previews: vec![],
     };
     match engine {
         Engine::YtDlp => {
@@ -182,6 +201,8 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
                 if entries.is_empty() {
                     return None;
                 }
+                source.collection = true;
+                source.playlist = playlist(url) || data["extractor"] == "generic";
                 source.total = data["playlist_count"].as_u64().map(|n| n as usize);
             } else {
                 if data["url"].is_null() && data["formats"].as_array().is_none_or(Vec::is_empty) {
@@ -189,6 +210,9 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
                 }
                 source.total = Some(1);
             }
+            source.previews.extend(
+                planner::thumbnail(data).or_else(|| planner::thumbnail(&data["entries"][0])),
+            );
             source.title = field(data, &["title", "id"])?;
             source.account = field(data, &["channel", "uploader", "creator"]);
             source.dated = data["upload_date"].is_string() || data["entries"].is_array();
@@ -237,7 +261,17 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
                 .or_else(|| field(&first["user"], &["name", "username"]));
             source.title =
                 field(first, &["title", "album", "filename"]).unwrap_or_else(|| site.into());
-            if items.len() <= 100 && !messages.iter().any(|m| m[0] == 6) {
+            source.dated = first["date"].is_string() || matches!(platform(site), "X" | "Instagram");
+            source.playlist = playlist(url);
+            source.collection =
+                items.len() > 1 || source.dated || messages.iter().any(|m| m[0] == 6);
+            source.previews = messages
+                .iter()
+                .filter(|m| m[0] == 3)
+                .filter_map(|m| planner::photo(&m[1], &m[2]))
+                .take(5)
+                .collect();
+            if items.len() < 5 && !messages.iter().any(|m| m[0] == 6) {
                 source.total = Some(items.len());
             }
             for item in items {
@@ -257,6 +291,42 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
     Some(source)
 }
 
+fn playlist(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| {
+        u.query_pairs().any(|(key, _)| key == "list")
+            || u.path()
+                .split('/')
+                .any(|part| matches!(part, "playlist" | "playlists" | "sets" | "album"))
+    })
+}
+
+pub fn platform(site: &str) -> &str {
+    let site = site.trim_start_matches("www.");
+    for (domain, name) in [
+        ("youtube.com", "YouTube"),
+        ("youtu.be", "YouTube"),
+        ("x.com", "X"),
+        ("twitter.com", "X"),
+        ("instagram.com", "Instagram"),
+        ("spotify.com", "Spotify"),
+        ("twitch.tv", "Twitch"),
+        ("patreon.com", "Patreon"),
+        ("reddit.com", "Reddit"),
+        ("tiktok.com", "TikTok"),
+        ("vimeo.com", "Vimeo"),
+        ("soundcloud.com", "SoundCloud"),
+        ("pixiv.net", "Pixiv"),
+        ("flickr.com", "Flickr"),
+        ("imgur.com", "Imgur"),
+        ("deviantart.com", "DeviantArt"),
+    ] {
+        if site == domain || site.strip_suffix(domain).is_some_and(|s| s.ends_with('.')) {
+            return name;
+        }
+    }
+    site
+}
+
 pub fn analyze(url: &str) -> Result<Source, String> {
     let site = host(url)?;
     if let Some(source) = optional::analyze(url, &site)? {
@@ -273,6 +343,7 @@ pub fn analyze(url: &str) -> Result<Source, String> {
         "deviantart.com",
         "imgur.com",
         "x.com",
+        "twitter.com",
     ]
     .iter()
     .any(|domain| site == *domain || site.ends_with(&format!(".{domain}")))
@@ -338,6 +409,7 @@ fn direct(url: &str, site: &str) -> Option<Source> {
         url: url.into(),
         engine,
         site: site.into(),
+        platform: platform(site).into(),
         title: folder(name),
         account: None,
         total: Some(1),
@@ -349,6 +421,9 @@ fn direct(url: &str, site: &str) -> Option<Source> {
         .into()],
         heights: vec![],
         dated: false,
+        playlist: false,
+        collection: false,
+        previews: vec![],
     })
 }
 
@@ -395,6 +470,20 @@ mod tests {
         assert_eq!(folder("../a:b"), "_a_b");
         assert_eq!(folder("CON.txt"), "_CON.txt");
         assert_eq!(folder(".."), "_");
+    }
+    #[test]
+    fn recognizes_playlists_and_limits_thumbnails_to_known_hosts() {
+        let url = "https://www.youtube.com/playlist?list=PL123";
+        let data = serde_json::json!({"title":"Test","playlist_count":200,"entries":[{"id":"one","thumbnail":"https://i.ytimg.com/vi/one/default.jpg"}]});
+        let source = parse(Engine::YtDlp, url, "www.youtube.com", &data).unwrap();
+        assert!(source.playlist && source.collection);
+        assert_eq!(source.total, Some(200));
+        assert_eq!(source.platform, "YouTube");
+        assert_eq!(source.previews.len(), 1);
+        assert_eq!(
+            platform("youtube.com.example.org"),
+            "youtube.com.example.org"
+        );
     }
     #[test]
     fn rejects_empty_source_and_preserves_known_heights() {

@@ -8,6 +8,15 @@ fn run(args: &[String]) -> Result<Value, String> {
     match words.as_slice() {
         ["--version"] => Ok(json!({"version":env!("CARGO_PKG_VERSION")})),
         ["analyze", url] => Ok(json!(analyze(url)?)),
+        ["plan", url] => {
+            let source = analyze(url)?;
+            if !source.collection || !matches!(source.engine, myriad_core::Engine::GalleryDl | myriad_core::Engine::YtDlp) {
+                return Ok(json!({"total":source.total,"previews":source.previews,"types":source.types}));
+            }
+            let request = Request {source, directory:PathBuf::new(), subfolder:false, source_folder:false, planned:false,
+                types:vec![],format:String::new(),height:None,after:String::new(),before:String::new()};
+            Ok(json!(myriad_core::planner::Planner::default().scan(1,request, |_| {})?))
+        }
         ["tools","list"] => Ok(json!(packages::registry())),
         ["tools","install", name] => {
             packages::install(&name.to_lowercase())?;
@@ -27,7 +36,7 @@ fn run(args: &[String]) -> Result<Value, String> {
         ["download",url,"--output",directory] | ["download",url,"--output",directory,"--type",_] => {
             let directory = std::path::absolute(PathBuf::from(directory)).map_err(|_|"Invalid output directory.")?;
             let id = queue.enqueue(Request {
-                source:analyze(url)?, directory, subfolder:false, types:words.get(5).map(|t|vec![t.to_string()]).unwrap_or_default(), format:String::new(),
+                planned:false, source_folder:false, source:analyze(url)?, directory, subfolder:false, types:words.get(5).map(|t|vec![t.to_string()]).unwrap_or_default(), format:String::new(),
                 height:None,after:String::new(),before:String::new(),
             })?;
             let mut previous = String::new();
@@ -42,7 +51,7 @@ fn run(args: &[String]) -> Result<Value, String> {
                 }
             }
         }
-        _ => Err("Usage: myriad-dl analyze URL | download URL --output PATH | queue list | queue status ID | queue cancel ID | tools list | tools install NAME".into()),
+        _ => Err("Usage: myriad-dl analyze URL | plan URL | download URL --output PATH | queue list | queue status ID | queue cancel ID | tools list | tools install NAME".into()),
     }
 }
 

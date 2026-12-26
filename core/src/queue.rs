@@ -1,4 +1,4 @@
-use super::{available, folder, host, Engine, Source, TYPES};
+use super::{available, folder, host, Engine, Source};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -14,6 +14,10 @@ pub struct Request {
     pub source: Source,
     pub directory: PathBuf,
     pub subfolder: bool,
+    #[serde(default)]
+    pub source_folder: bool,
+    #[serde(default)]
+    pub planned: bool,
     pub types: Vec<String>,
     #[serde(default)]
     pub format: String,
@@ -23,6 +27,21 @@ pub struct Request {
     pub after: String,
     #[serde(default)]
     pub before: String,
+}
+
+impl Request {
+    fn destination(&self) -> Result<PathBuf, String> {
+        let mut path = self.directory.clone();
+        if self.source_folder {
+            path.push(folder(super::platform(&host(&self.source.url)?)));
+        }
+        if self.subfolder {
+            if let Some(name) = &self.source.account {
+                path.push(folder(name));
+            }
+        }
+        Ok(path)
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -80,6 +99,29 @@ impl Queue {
             .map_err(|_| "Invalid queue record.".into())
     }
 
+    pub fn plan_total(id: i64, total: usize) -> Result<(), String> {
+        crate::history::database()?.execute("UPDATE queue SET total=? WHERE id=? AND status IN ('Queued','Downloading') AND completed <= ?",rusqlite::params![total as i64,id,total as i64]).map_err(|_|"Could not update total.")?;
+        Ok(())
+    }
+
+    pub fn remove(&self, id: i64) -> Result<(), String> {
+        let db = crate::history::database()?;
+        db.execute("DELETE FROM queue WHERE id=? OR ?=0", [id, id])
+            .map_err(|_| "Cannot clear queue.")?;
+        let mut requests = self.0.lock().unwrap();
+        if id == 0 {
+            requests.clear();
+        } else {
+            requests.remove(&id);
+        }
+        for (&key, child) in self.1.lock().unwrap().iter_mut() {
+            if id == 0 || id == key {
+                let _ = child.kill();
+            }
+        }
+        Ok(())
+    }
+
     pub fn clear(&self) -> Result<(), String> {
         crate::history::database()?
             .execute("DELETE FROM queue WHERE status='Complete'", [])
@@ -113,16 +155,11 @@ impl Queue {
 
     pub fn enqueue(&self, request: Request) -> Result<i64, String> {
         host(&request.source.url)?;
+        request.validate_filters()?;
         if !matches!(request.format.as_str(), "" | "MP3" | "M4A" | "MP4" | "WebM")
             || request
                 .height
                 .is_some_and(|h| !request.source.heights.contains(&h))
-            || [&request.after, &request.before].iter().any(|d| {
-                !d.is_empty()
-                    && (!request.source.dated
-                        || d.len() != 10
-                        || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
-            })
             || request.source.engine != Engine::YtDlp && !request.format.is_empty()
         {
             return Err("Unsupported download option.".into());
@@ -130,16 +167,10 @@ impl Queue {
         if !request.directory.is_absolute() {
             return Err("Choose an absolute destination folder.".into());
         }
-        if request
-            .types
-            .iter()
-            .any(|t| !request.source.types.contains(t))
-        {
-            return Err("Unsupported media selection.".into());
-        }
-        let total = if request.after.is_empty()
-            && request.before.is_empty()
-            && (request.types.is_empty() || request.source.types.len() == 1)
+        let total = if request.planned
+            || request.after.is_empty()
+                && request.before.is_empty()
+                && (request.types.is_empty() || request.source.types.len() == 1)
         {
             request
                 .source
@@ -201,7 +232,7 @@ impl Queue {
 
 impl Job {
     fn publish(&self, db: &rusqlite::Connection) -> Result<(), String> {
-        let updated = db.execute("UPDATE queue SET status=?, total=?, completed=?, file=?, transfer=?, heartbeat=unixepoch() WHERE id=? AND status='Downloading'",
+        let updated = db.execute("UPDATE queue SET status=?, total=coalesce(?,total), completed=?, file=?, transfer=?, heartbeat=unixepoch() WHERE id=? AND status='Downloading'",
             rusqlite::params![self.status,self.total,self.completed,self.file,self.transfer,self.id]).map_err(|_|"Cannot update queue.")?;
         if updated == 0 {
             return Err("Job cancelled.".into());
@@ -266,12 +297,7 @@ fn download(
     queue: &Queue,
 ) -> Result<(), String> {
     let source = &request.source;
-    let mut path = request.directory.clone();
-    if request.subfolder {
-        if let Some(name) = &source.account {
-            path.push(folder(name));
-        }
-    }
+    let path = request.destination()?;
     std::fs::create_dir_all(&path).map_err(|_| "Cannot create destination folder.")?;
     if super::optional::supported(source.engine) {
         return super::optional::download(
@@ -350,13 +376,17 @@ fn run_child(
         }
     });
     let mut history_error = None;
+    let mut last = std::time::Instant::now();
     loop {
-        if let Err(error) = job.publish(db) {
-            if let Some(mut child) = queue.1.lock().unwrap().remove(&job.id) {
-                let _ = child.kill();
-                let _ = child.wait();
+        if last.elapsed() >= std::time::Duration::from_millis(200) {
+            last = std::time::Instant::now();
+            if let Err(error) = job.publish(db) {
+                if let Some(mut child) = queue.1.lock().unwrap().remove(&job.id) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                return Err(error);
             }
-            return Err(error);
         }
         let line = match receiver.recv_timeout(std::time::Duration::from_millis(300)) {
             Ok(line) => line,
@@ -374,7 +404,7 @@ fn run_child(
             .strip_prefix("saved:")
             .filter(|_| matches!(source.engine, Engine::YtDlp | Engine::GalleryDl))
         {
-            if let Err(error) = crate::history::record(saved, source) {
+            if let Err(error) = crate::history::record_in(db, saved, source) {
                 history_error = Some(error);
             }
         }
@@ -399,6 +429,26 @@ impl Engine {
         path: &std::path::Path,
     ) -> Result<std::process::Command, String> {
         let mut cmd = self.command();
+        if matches!(self, Engine::YtDlp | Engine::GalleryDl) {
+            super::session::for_site(&mut cmd, self, &request.source.url);
+        }
+        let speed = crate::history::setting("speed")
+            .parse::<u32>()
+            .unwrap_or_default();
+        if speed > 0 {
+            match self {
+                Engine::YtDlp | Engine::GalleryDl => {
+                    cmd.args(["--limit-rate", &format!("{speed}K")]);
+                }
+                Engine::Aria2 => {
+                    cmd.arg(format!("--max-download-limit={speed}K"));
+                }
+                Engine::Stream => {
+                    cmd.args(["--max-speed", &format!("{}K", speed * 8)]);
+                }
+                _ => {}
+            }
+        }
         let types = &request.types;
         let source = &request.source;
         match self {
@@ -444,6 +494,8 @@ impl Engine {
                     "--windows-filenames",
                     "--no-overwrites",
                     "--newline",
+                    "--progress-delta",
+                    "0.25",
                     "--progress",
                     "--progress-template",
                     "download:transfer:%(progress.downloaded_bytes)s/%(progress.total_bytes)s",
@@ -461,12 +513,7 @@ impl Engine {
                     cmd.arg("--ffmpeg-location")
                         .arg(super::packages::binary("ffmpeg"));
                 }
-                if !request.after.is_empty() {
-                    cmd.args(["--dateafter", &request.after.replace('-', "")]);
-                }
-                if !request.before.is_empty() {
-                    cmd.args(["--datebefore", &request.before.replace('-', "")]);
-                }
+                request.filters(&mut cmd)?;
                 if let Some(height) = request.height {
                     cmd.args(["-S", &format!("res:{height}")]);
                 }
@@ -500,22 +547,7 @@ impl Engine {
                     "--Print",
                     "skip:skip:{_path}",
                 ]);
-                if !types.is_empty() {
-                    let mut filters = vec![];
-                    for (name, extensions) in TYPES {
-                        if types.iter().any(|t| t == name) {
-                            filters.push(format!("extension.lower() in {extensions:?}"));
-                        }
-                    }
-                    if types.iter().any(|t| t == "Other attachments") {
-                        let known: Vec<_> = TYPES.iter().flat_map(|(_, ext)| ext.iter()).collect();
-                        filters.push(format!("extension.lower() not in {known:?}"));
-                    }
-                    if filters.is_empty() {
-                        return Err("Unsupported media selection.".into());
-                    }
-                    cmd.args(["--filter", &filters.join(" or ")]);
-                }
+                request.filters(&mut cmd)?;
             }
             _ => return Err("Unsupported download engine.".into()),
         }
@@ -526,6 +558,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn groups_source_before_account_and_checks_filter_dates() {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "source": {"url":"https://youtu.be/example","engine":"yt-dlp","site":"youtu.be","title":"Test","account":"Test/Channel","types":["Videos"],"heights":[],"dated":true},
+            "source_folder":true,"subfolder":true,"directory":"downloads","types":["Videos"],"after":"2026-01-15","before":"2026-01-07"
+        })).unwrap();
+        assert_eq!(
+            request.destination().unwrap(),
+            PathBuf::from("downloads")
+                .join("YouTube")
+                .join("Test_Channel")
+        );
+        assert!(request.validate_filters().is_err());
+    }
     #[test]
     fn cancellation_cannot_be_overwritten_by_progress() {
         let db = rusqlite::Connection::open_in_memory().unwrap();

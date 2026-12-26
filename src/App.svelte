@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Preferences from "./Preferences.svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke, Channel } from "@tauri-apps/api/core";
+  import { getVersion } from "@tauri-apps/api/app";
   import { downloadDir } from "@tauri-apps/api/path";
   import { open } from "@tauri-apps/plugin-dialog";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -14,13 +15,18 @@
   type Source = {
     url: string; engine: string; title: string; site: string;
     account: string | null; total: number | null; types: string[];
-    dated: boolean; heights: number[];
+    dated: boolean; heights: number[]; collection: boolean; playlist: boolean;
+    previews: string[]; platform: string;
   };
   type Options = {
-    directory: string; subfolder: boolean; types: string[];
+    directory: string; subfolder: boolean; source_folder: boolean; types: string[];
     format: string; height: number | null; after: string; before: string;
   };
-  type Draft = { source: Source; override?: Options };
+  type Plan = { count: number; total: number | null; previews: string[]; types: string[] };
+  type Draft = {
+    source: Source; override?: Options; plan?: Plan; scan?: number;
+    filter?: string; excluded?: boolean; issue?: string; job?: number;
+  };
   type Job = {
     id: number; status: string; title: string; total: number | null;
     completed: number; file: string; transfer: number | null;
@@ -35,14 +41,36 @@
   type Package = {
     name: string; description: string; license: string;
     version: string | null; planned: boolean; installable: boolean;
+    managed: boolean; location: string; update: string | null;
   };
   let page = $state("Download");
   type Entry = {
     id: number; path: string; title: string; account: string | null;
-    size: number; duration: number | null; saved: number;
+    size: number; duration: number | null; saved: number; site: string | null; category: string;
   };
   let history = $state<Entry[]>([]);
   let newest = $state(true);
+  let version = $state("");
+  let query = $state("");
+  let category = $state("");
+  let expert = $state<number | null>(null);
+  const colors: Record<string,string> = {
+    YouTube:"#fa5353", X:"#aaaeb5", Instagram:"#df5498", Reddit:"#ff642e", Twitch:"#a275ff",
+    TikTok:"#2bd9db", Patreon:"#fe7770", Spotify:"#28cc63", SoundCloud:"#ff8328", Vimeo:"#24baff",
+  };
+  const filtered = $derived(history.filter(entry => (!category || entry.category === category)
+    && [entry.title, entry.account, entry.path, entry.site].join(" ").toLowerCase().includes(query.trim().toLowerCase())));
+
+  async function deleteHistory(entry?: Entry, file = false) {
+    const prompt = file ? "Permanently delete " + entry?.path + " from disk and history?"
+      : entry ? "Remove this entry from history? The file stays on disk." : "Clear all history? Your files stay on disk.";
+    if (!confirm(prompt)) return;
+    try {
+      await invoke("history_remove", { id: entry?.id, file: file ? entry?.path : null });
+      history = await invoke<Entry[]>("history_list");
+      expert = null;
+    } catch (reason) { feedback = String(reason); }
+  }
   let player = $state("");
   let players = $state<string[]>([]);
   let feedback = $state("");
@@ -52,7 +80,10 @@
     feedback = "";
     try {
       if (page === "History") history = await invoke<Entry[]>("history_list");
-      if (page === "Settings") player = await invoke<string>("player", { value: null });
+      if (page === "Settings") {
+        player = await invoke<string>("player", { value: null });
+        if (!players.length) players = await invoke<string[]>("players");
+      }
     } catch (reason) { feedback = String(reason); }
   }
 
@@ -91,10 +122,37 @@
     if (typeof path === "string") await choosePlayer(path);
   }
   let url = $state("");
-  let batch = $state<Options>({ directory: "", subfolder: true, types: [], format: "", height: null, after: "", before: "" });
+  let batch = $state<Options>({ directory: "", subfolder: true, source_folder: false, types: [], format: "", height: null, after: "", before: "" });
   let drafts = $state<Draft[]>([]);
   let current = $state(-1);
   let tools = $state<Package[]>([]);
+  const groups = $derived.by(() => {
+    const result = new Map<string, Draft[]>();
+    for (const draft of drafts) {
+      const key = draft.source.playlist ? "Playlists" : draft.source.platform;
+      if (!result.has(key)) result.set(key, []);
+      result.get(key)!.push(draft);
+    }
+    return result;
+  });
+  const selectedDrafts = $derived(drafts.filter(d => !d.excluded));
+  function count(draft: Draft) {
+    const settings = draft.override ?? batch;
+    if (draft.plan?.total != null) return draft.plan.total;
+    if (draft.issue && draft.source.collection) return null;
+    if (draft.source.dated && (settings.after || settings.before) || draft.source.engine === "gallery-dl" && settings.types.length && draft.source.collection) return null;
+    return draft.source.total;
+  }
+  function summary(list: Draft[]) {
+    const total = list.reduce((sum,d) => sum + (count(d) ?? d.plan?.count ?? 0), 0);
+    const pending = list.some(d => count(d) === null);
+    const kinds = new Set(list.map(d => {
+      const types = (d.override ?? batch).types;
+      return types.length === 1 ? types[0] : d.source.types[0];
+    }));
+    const name = kinds.size === 1 && kinds.has("Videos") ? "video" : kinds.size === 1 && kinds.has("Photos") ? "photo" : "file";
+    return (pending && !total ? "Counting…" : total + (pending ? "+" : "") + " " + name + (total === 1 ? "" : "s"));
+  }
   const source = $derived(drafts[current]?.source ?? (drafts.length === 1 ? drafts[0].source : undefined));
   const options = $derived(drafts[current]?.override ?? batch);
   const choices = $derived(source?.types ?? [...new Set(drafts.flatMap(d => d.source.types))]);
@@ -108,6 +166,70 @@
   let jobs = $state<Job[]>([]);
   let error = $state("");
   let scanning = $state(false);
+  let pending = $state(0);
+  let checking = $state(false);
+  let scanId = 0;
+  let activeScans = 0;
+  const waiting: Draft[] = [];
+  let planningTimer: ReturnType<typeof setTimeout>;
+  function stop(draft: Draft) {
+    if (draft.scan) invoke("stop_plan", {id: draft.scan});
+    const queued = waiting.indexOf(draft);
+    if (queued >= 0) waiting.splice(queued,1);
+    draft.scan = undefined;
+    draft.filter = undefined;
+    draft.plan = undefined;
+  }
+
+  function runPlans() {
+    while (activeScans < 2 && waiting.length) {
+      const draft = waiting.shift()!;
+      if ((!drafts.includes(draft) && !draft.job) || draft.scan || draft.excluded || draft.plan?.total != null) continue;
+      const id = ++scanId;
+      draft.scan = id;
+      activeScans++;
+      const progress = new Channel<Plan>();
+      progress.onmessage = update => {
+        if (draft.scan === id) draft.plan = update;
+      };
+      const settings = draft.override ?? batch;
+      const request = { ...settings, source:draft.source, types:settings.types.filter(t => draft.source.types.includes(t)),
+        after: draft.source.dated ? settings.after : "", before: draft.source.dated ? settings.before : "" };
+      invoke<Plan>("plan", {id, request, progress}).then(result => {
+        if (draft.scan !== id) return;
+        draft.plan = result;
+        if (draft.source.engine === "gallery-dl") {
+          draft.source.types = [...new Set([...draft.source.types,...result.types])];
+        }
+        if (draft.job) return invoke("plan_total", {id:draft.job,total:result.total});
+      }).catch(reason => {
+        if (draft.scan === id) draft.issue = String(reason);
+      }).finally(() => {
+        if (draft.scan === id) draft.scan = undefined;
+        activeScans--;
+        runPlans();
+      });
+    }
+  }
+
+  $effect(() => {
+    for (const draft of drafts) {
+      const settings = draft.override ?? batch;
+      const filter = JSON.stringify([settings.after, settings.before, settings.types, draft.excluded]);
+      if (filter === draft.filter) continue;
+      untrack(() => {
+        stop(draft);
+        draft.filter = filter;
+        draft.issue = "";
+        if (!draft.excluded && ["gallery-dl","yt-dlp"].includes(draft.source.engine)
+          && (draft.source.collection || draft.source.dated && (settings.after || settings.before))) {
+          waiting.push(draft);
+          clearTimeout(planningTimer);
+          planningTimer = setTimeout(runPlans, 250);
+        }
+      });
+    }
+  });
   let submitting = $state(false);
   let revision = 0;
   let timer: ReturnType<typeof setTimeout>;
@@ -118,17 +240,26 @@
 
   onMount(() => {
     downloadDir().then(path => { if (!batch.directory) batch.directory = path; }).catch(() => {});
+    getVersion().then(value => version = value);
     checkTools();
-    const refresh = setInterval(async () => {
-      try { jobs = await invoke<Job[]>("jobs"); }
-      catch (reason) { error = String(reason); }
-    }, 400);
-    return () => { clearInterval(refresh); clearTimeout(timer); };
+    let closed = false;
+    let refresh: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const next = await invoke<Job[]>("jobs");
+        if (JSON.stringify(next) !== JSON.stringify(jobs)) jobs = next;
+      } catch (reason) { error = String(reason); }
+      if (!closed) refresh = setTimeout(poll, jobs.some(j => ["Downloading","Queued"].includes(j.status)) ? 400 : 2500);
+    }
+    poll();
+    return () => { closed = true; clearTimeout(refresh); clearTimeout(timer); clearTimeout(planningTimer); };
   });
 
-  async function checkTools() {
-    try { tools = await invoke<Package[]>("tools"); }
+  async function checkTools(updates = false) {
+    checking = true;
+    try { tools = await invoke<Package[]>("tools", {updates}); }
     catch (reason) { installError = String(reason); }
+    finally { checking = false; }
   }
 
   async function install(name: string) {
@@ -142,34 +273,58 @@
   }
 
   function detect(value: string) {
-    const probe = ++revision;
     clearTimeout(timer);
     url = value;
     error = "";
     scanning = !!url.trim();
-    if (!scanning) return;
-    timer = setTimeout(async () => {
-      try {
-        const result = await invoke<Source>("analyze", { url: value.trim() });
-        if (revision === probe) {
-          if (!drafts.some(d => d.source.url === result.url)) {
-            if (drafts.length === 1 && (batch.format || batch.height || batch.before || batch.after)) {
-              drafts[0].override ??= { ...batch };
-              batch.format = batch.before = batch.after = "";
-              batch.height = null;
-            }
-            drafts.push({ source: result });
+    if (scanning) timer = setTimeout(add, 450);
+  }
+
+  async function add() {
+    clearTimeout(timer);
+    const links = [...new Set(url.trim().split(/\s+/).filter(Boolean))];
+    if (!links.length) return;
+    scanning = false;
+    url = "";
+    pending += links.length;
+    const generation = revision;
+    async function probe() {
+      while (links.length && generation === revision) {
+        const link = links.shift()!;
+        try {
+          const result = await invoke<Source>("analyze", {url:link});
+          if (revision !== generation || drafts.some(d => d.source.url === result.url)) continue;
+          if (drafts.length === 1 && (batch.format || batch.height || batch.before || batch.after)) {
+            drafts[0].override ??= { ...batch };
+            batch.format = batch.before = batch.after = "";
+            batch.height = null;
           }
-          url = "";
+          drafts.push({source:result});
           if (drafts.length > 1) current = -1;
           search = "";
-        }
-      } catch (reason) {
-        if (revision === probe) error = String(reason);
-      } finally {
-        if (revision === probe) scanning = false;
+        } catch (reason) {
+          if (generation === revision) error = String(reason);
+        } finally { if (generation === revision) pending--; }
       }
-    }, 450);
+    }
+    await Promise.all([probe(),probe()]);
+  }
+
+  function removeDraft(draft:Draft) {
+    stop(draft);
+    drafts = drafts.filter(d => d !== draft);
+    current = -1;
+    search = "";
+  }
+
+  function clearDownloads() {
+    revision++;
+    pending = 0;
+    for (const draft of drafts) stop(draft);
+    drafts = [];
+    current = -1;
+    search = "";
+    detect("");
   }
 
   function selected(type: string) {
@@ -195,14 +350,21 @@
   async function submit() {
     submitting = true;
     try {
-      while (drafts.length) {
-        const draft = drafts[0];
+      const selected = selectedDrafts;
+      if (selected.some(d => d.source.collection) && await invoke<string>("preference",{key:"warning"}) !== "off") {
+        const note = selected.some(d => count(d) === null) ? " Discovery is still running." : "";
+        if (!confirm("Download " + summary(selected) + " from the selected sources?" + note)) return;
+      }
+      for (const draft of selected) {
         const settings = draft.override ?? batch;
         const types = settings.types.filter(t => draft.source.types.includes(t));
-        if (!settings.types.length || types.length) {
-          await invoke("enqueue", { request: { source: draft.source, ...settings, types } });
-        }
-        drafts.shift();
+        if (settings.types.length && !types.length || count(draft) === 0) continue;
+        const request = { ...settings, source:{...draft.source,total:count(draft)}, types, planned:draft.plan?.total != null,
+          after: draft.source.dated ? settings.after : "", before: draft.source.dated ? settings.before : "" };
+        if (!draft.scan && waiting.includes(draft)) draft.override = {...settings};
+        draft.job = await invoke<number>("enqueue", {request});
+        if (draft.plan?.total != null && !request.planned) await invoke("plan_total", {id:draft.job,total:draft.plan.total});
+        drafts = drafts.filter(d => d !== draft);
         current = -1;
       }
       batch.types = [];
@@ -216,7 +378,11 @@
   }
 
   async function control(action: string, id = 0) {
-    try { await invoke("control", { action, id }); }
+    if (action === "clear_queue" && !confirm("Cancel all active transfers and remove all queue entries? Saved files stay on disk.")) return;
+    try {
+      await invoke("control", {action,id});
+      jobs = await invoke<Job[]>("jobs");
+    }
     catch (reason) { error = String(reason); }
   }
 </script>
@@ -235,34 +401,56 @@
 <main>
   {#if page === "Download"}
     <section class="workspace">
-      <h1>Download</h1>
-      {#each drafts as draft, index}
+      <div class="sources">
+      <div class="flex items-center justify-between mb-4">
+        <h1 class="mb-0">Download</h1>
+        {#if drafts.length || pending}<button class="link" disabled={submitting} onclick={clearDownloads}>Clear Downloads</button>{/if}
+      </div>
+      {#each [...groups] as [name, group] (name)}
+        <details open>
+          <summary>{name === "Playlists" ? group.length + (group.length === 1 ? " playlist" : " playlists") + " · " + summary(group) : summary(group) + " – " + name}</summary>
+          {#each group as draft (draft.source.url)}
+            {const index = $derived(drafts.indexOf(draft))}
+            {#if draft.source.playlist}
+              <label class="flex gap-2 items-center" title="Include this playlist in the download. Spotify saves a metadata manifest.">
+                <input type="checkbox" checked={!draft.excluded} onchange={event => draft.excluded = !event.currentTarget.checked} />
+                Download playlist · {draft.source.platform}
+              </label>
+            {/if}
         <div class="flex items-center gap-2">
           <button class={["preview", "min-w-0 flex-1 text-left", { active: current === index }]}
             onclick={() => { current = index; search = ""; draft.override ??= { ...batch, types: batch.types.filter(t => draft.source.types.includes(t)) }; }}>
+            {#each draft.plan?.previews ?? draft.source.previews as image}
+              <img class="source-image" loading="lazy" referrerpolicy="no-referrer" src={image} alt="" />
+            {/each}
             <div class="min-w-0 flex-1">
               <strong class="block truncate">{draft.source.title}</strong>
               <div class="details flex items-center gap-2">
                 {#if draft.source.account}<UserRound size={14} /><span class="truncate">{draft.source.account}</span> · {/if}
-                {draft.source.site} · {draft.source.engine === "twitch-downloader-cli" ? "TwitchDownloaderCLI" : draft.source.engine}
+                {draft.source.platform} · {draft.source.engine === "twitch-downloader-cli" ? "TwitchDownloaderCLI" : draft.source.engine}
               </div>
             </div>
             <span class="ready"><CircleCheck size={16}/> {draft.override ? "Custom" : ["patreon-dl", "instaloader", "spotdl"].includes(draft.source.engine) ? "Detected" : "Ready"}</span>
           </button>
-          <button aria-label="Remove source" onclick={() => { drafts.splice(index, 1); current = -1; search = ""; }}><X size={16}/></button>
+          <button aria-label="Remove source" disabled={submitting} onclick={() => removeDraft(draft)}><X size={16}/></button>
         </div>
+        {#if draft.issue}<small class="error">{draft.issue}</small>{:else if draft.source.collection}
+          <small>{summary([draft])}{draft.scan ? " · Scanning…" : ""}</small>
+        {/if}
+          {/each}
+        </details>
       {/each}
-      <label for="url">Source URL</label>
+      <label class="mt-4" for="url">Source URL</label>
       <div class={["field", { subdued: drafts.length && !url }]}>
         <Link2 size={19} />
-        <input id="url" value={url} oninput={event => detect(event.currentTarget.value)}
+        <input id="url" value={url} oninput={event => detect(event.currentTarget.value)} onkeydown={event => { if (event.key === "Enter") add(); }}
           disabled={submitting} placeholder="Paste a link to a video, gallery or channel" />
         {#if url}
           <button aria-label="Clear URL" onclick={() => detect("")}><X size={17}/></button>
         {/if}
       </div>
       <div class="preview" aria-live="polite">
-        {#if scanning}
+        {#if scanning || pending}
           <LoaderCircle class="animate-spin" size={18} /> Analyzing source…
         {:else if error}
           <span class="error">{error}</span>
@@ -275,6 +463,8 @@
           <span>Source details will appear here.</span>
         {/if}
       </div>
+      </div>
+      <div class="options">
       <h2>Media type</h2>
       <div class="flex flex-wrap gap-2">
         {#each ["All", ...choices] as type}
@@ -305,12 +495,12 @@
             {#each source.heights as height}<option value={height}>{height}p</option>{/each}
           </select>
         {/if}
-        {#if source.dated}
+      {/if}
+      {#if source?.dated || !source && drafts.some(d => d.source.dated)}
           <div class="flex gap-3 mt-4">
             <label>Date after<input class="field" type="date" bind:value={options.after}/></label>
             <label>Date before<input class="field" type="date" bind:value={options.before}/></label>
           </div>
-        {/if}
       {/if}
       <label for="destination">Destination</label>
       <div class="flex gap-2">
@@ -319,19 +509,26 @@
         </div>
         <button class="choice" onclick={browse}><FolderOpen size={17} /> Browse</button>
       </div>
-      <label class="folder flex items-start gap-3">
-        <input type="checkbox" bind:checked={options.subfolder} />
-        <span>Create account folder
-          <small>Automatically creates a subfolder named after the detected account or channel.</small>
-        </span>
-      </label>
-      <button class="primary" disabled={!drafts.length || !options.directory.trim() || submitting || scanning} onclick={submit}>
+      <div class="flex gap-5 flex-wrap mt-4">
+        <label class="folder flex items-start gap-2" title="Create a platform folder such as YouTube inside your destination.">
+          <input type="checkbox" bind:checked={options.source_folder} /> Create source folder
+        </label>
+        <label class="folder flex items-start gap-2" title="Create a subfolder named after the detected account or channel, inside the source folder when enabled.">
+          <input type="checkbox" bind:checked={options.subfolder} /> Create account folder
+        </label>
+      </div>
+      {#if selectedDrafts.length}
+        <small aria-live="polite">{selectedDrafts.some(d => count(d) === null) ? summary(selectedDrafts) + " · Discovery in progress" : summary(selectedDrafts) + " will be downloaded"}</small>
+      {/if}
+      <button class="primary" disabled={!selectedDrafts.some(d => count(d) !== 0) || !options.directory.trim() || submitting || scanning || pending > 0} onclick={submit}>
         <ArrowDownToLine size={18} /> {drafts.length > 1 ? "Download batch" : "Download"}
       </button>
+      </div>
     </section>
     <aside>
       <div class="flex items-center justify-between">
-        <h2>Queue</h2><span class="count">{jobs.length}</span>
+        <h2>Queue · {jobs.length}</h2>
+        {#if jobs.length}<button class="link" onclick={() => control("clear_queue")}>Clear Queue</button>{/if}
       </div>
       {#if jobs.length}
         {#if activeJobs.length}
@@ -358,6 +555,7 @@
             {:else if job.status !== "Complete" && job.retryable}
               <button class="link" onclick={() => control("retry", job.id)}>Retry</button>
             {/if}
+            <button class="link" onclick={() => control("remove",job.id)}>Remove</button>
           </article>
         {/each}
         {#if jobs.some(j => j.status === "Complete")}<button class="link" onclick={() => control("clear")}>Clear completed</button>{/if}
@@ -369,40 +567,57 @@
     <section>
       <div class="flex items-center justify-between">
         <h1 class="mb-0">History</h1>
+        <input type="search" class="field flex-1 mx-5" placeholder="Search history" aria-label="Search history" bind:value={query} />
+        <select class="field mr-3" aria-label="Category" bind:value={category}>
+          <option value="">All categories</option>
+          {#each [...new Set(history.map(entry => entry.category))] as kind}
+            <option value={kind}>{kind}</option>
+          {/each}
+        </select>
+        <button class="link mr-4" disabled={!history.length} onclick={() => deleteHistory()}>Clear history</button>
         <button class="choice" onclick={() => newest = !newest}>{newest ? "Newest first" : "Oldest first"}</button>
       </div>
       {#if feedback}<p role="status">{feedback}</p>{/if}
-      {#each newest ? history : history.slice().reverse() as entry (entry.id)}
-        <article class="flex items-center gap-4">
+      {#each newest ? filtered : filtered.slice().reverse() as entry (entry.id)}
+        <article class="history flex items-center gap-4" style:border-left-color={colors[entry.site ?? ""] ?? "var(--border)"}>
           <img class="thumbnail" {@attach (node: HTMLImageElement) => thumbnail(node, entry.id)} alt="" />
           <div class="min-w-0 flex-1">
             <strong class="block truncate">{entry.title}</strong>
-            <small class="truncate">{entry.account ?? ""} {entry.path.split(/[\\/]/).pop()}</small>
+            <small class="truncate">{entry.site ?? ""} · {entry.category} · {entry.account ?? ""} {entry.path.split(/[\\/]/).pop()}</small>
             <small>{(entry.size / 1048576).toFixed(2)} MB · {entry.duration ? Math.round(entry.duration) + " s · " : ""}{new Date(entry.saved * 1000).toLocaleString()}</small>
           </div>
           <button class="choice" onclick={() => fileAction(entry, "play")}>Play</button>
           <button class="choice" onclick={() => fileAction(entry, "reveal")}>Reveal</button>
-          <button class="choice" onclick={() => fileAction(entry, "copy")}>Copy path</button>
+          <button class="choice" title="Remove from history" onclick={() => deleteHistory(entry)}>Delete</button>
+          <div class="relative">
+            <button class="choice" aria-label="More actions" aria-expanded={expert === entry.id} onclick={() => expert = expert === entry.id ? null : entry.id}>…</button>
+            {#if expert === entry.id}
+              <div class="actions">
+                <button onclick={() => { expert = null; fileAction(entry, "copy"); }}>Copy path</button>
+                <button class="error" onclick={() => deleteHistory(entry,true)}>Delete file from disk</button>
+              </div>
+            {/if}
+          </div>
         </article>
-      {:else}<p class="mt-4">No completed downloads.</p>{/each}
+      {:else}<p class="mt-4">{history.length ? "No matching downloads." : "No completed downloads."}</p>{/each}
     </section>
   {:else}
     <section>
       <h1>Media player</h1>
       <div class="flex gap-2 mb-5">
-        <select class="field flex-1" aria-label="Media player" value={player} onchange={event => choosePlayer(event.currentTarget.value)}>
+        <select class="field flex-1" aria-label="Media player" title="Choose the app that opens downloads from History." value={player} onchange={event => choosePlayer(event.currentTarget.value)}>
           <option value="">System default</option>
           {#each [...new Set([player, ...players].filter(Boolean))] as path}
-            <option value={path}>{path}</option>
+            <option value={path}>{path.startsWith("shell:AppsFolder") ? "Screenbox (Microsoft Store)" : path}</option>
           {/each}
         </select>
-        <button class="choice" onclick={browsePlayer}>Browse</button>
+        <button class="choice" title="Choose a player executable." onclick={browsePlayer}>Browse</button>
         <button class="choice" onclick={async () => { players = await invoke<string[]>("players"); feedback = players.length + " players found"; }}>Scan installed players</button>
       </div>
       {#if feedback}<p role="status">{feedback}</p>{/if}
       <div class="flex items-center justify-between mb-5">
         <h1 class="mb-0">Packages</h1>
-        <button class="choice" onclick={checkTools}>Check again</button>
+        <button class="choice" disabled={checking} title="Scan installed tools and look for newer yt-dlp and gallery-dl releases." onclick={() => checkTools(true)}>{checking ? "Checking…" : "Check for updates"}</button>
       </div>
       {#if installError}<p class="error mb-4">{installError}</p>{/if}
       {#each ["Core engines", "Core utility", "Optional integrations"] as group, index}
@@ -412,13 +627,14 @@
             <article>
               <div class="flex items-center justify-between gap-2">
                 <strong>{tool.name}</strong>
-                <span>{tool.planned ? "Planned" : tool.version ?? "Missing"}</span>
+                <span title={tool.location}>{tool.planned ? "Planned" : tool.version ?? "Missing"}</span>
               </div>
               <p>{tool.description}</p>
-              <small>{tool.license}</small>
+              <small>{tool.license}{tool.version ? tool.managed ? " · Myriad-DL" : " · System" : ""}</small>
+              {#if tool.update}<small>Version {tool.update} available{tool.managed ? "" : " · Update via your package manager"}</small>{/if}
               <div class="flex items-center justify-between mt-4">
                 <button class="link" onclick={() => invoke("upstream", { name: tool.name })}>Repository ↗</button>
-                {#if tool.installable}
+                {#if tool.installable && (!tool.version || tool.managed && (tool.update || !["yt-dlp","gallery-dl"].includes(tool.name)))}
                   <button class="choice" disabled={!!installing} onclick={() => install(tool.name)}>
                     {installing === tool.name ? "Installing…" : tool.version ? "Update" : "Install"}
                   </button>
@@ -432,5 +648,7 @@
   {/if}
   <section hidden={page !== "Settings"} class="preferences">
     <Preferences />
+    <small>Myriad-DL v{version} · Maximilian Jäger (MaximilianLJ)</small>
   </section>
 </main>
+<footer>v{version}</footer>

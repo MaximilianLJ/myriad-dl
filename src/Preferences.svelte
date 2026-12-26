@@ -13,6 +13,27 @@
   let mode = $state("none");
   let profile = $state("");
   let message = $state("");
+  let gpu = $state(true);
+  let installed = $state(false);
+  let update = $state("");
+  let updating = $state(false);
+  async function checkApp(install = false) {
+    updating = true;
+    try {
+      update = await invoke<string | null>("app_update", {install:install ? update : null}) ?? "";
+      message = install ? "Installer opened." : update ? "Myriad-DL " + update + " is available." : "Myriad-DL is up to date.";
+    } catch (reason) { message = String(reason); }
+    finally { updating = false; }
+  }
+  let speed = $state(0);
+  let warning = $state(true);
+  let busy = $state(false);
+  async function preference(key: string, value: string) {
+    try {
+      await invoke("preference", {key,value});
+      message = key === "gpu" ? "Restart Myriad-DL to apply the GPU setting." : "Saved.";
+    } catch (reason) { message = String(reason); }
+  }
 
   async function apply(value: Theme) {
     theme = value;
@@ -41,12 +62,14 @@
   }
 
   async function session(next: string, path = "") {
+    busy = true;
     try {
       await invoke("session", { mode: next, path });
       mode = next;
       profile = path;
       message = next === "none" ? "Session cleared." : "Session enabled for this launch.";
     } catch (reason) { message = String(reason); }
+    finally { busy = false; }
   }
 
   async function importCookies() {
@@ -64,28 +87,62 @@
       const current = await invoke<Theme | null>("theme", { raw: null });
       await apply(current ?? defaults);
       profiles = await invoke<string[]>("profiles");
+      installed = await invoke<boolean>("installed");
+      gpu = await invoke<string>("preference", {key:"gpu"}) !== "off";
+      warning = await invoke<string>("preference", {key:"warning"}) !== "off";
+      speed = Number(await invoke<string>("preference", {key:"speed"}));
     } catch (reason) { message = String(reason); }
   });
 </script>
 
 {#if message}<p role="status" class="mb-3">{message}</p>{/if}
+{#if installed}
+  <div class="flex items-center gap-4 mb-5">
+    <button class="choice" disabled={updating} title="Check GitHub releases, including prereleases. Updates open the verified Windows installer." onclick={() => checkApp()}>
+      {updating ? "Checking…" : "Check for app updates"}
+    </button>
+    {#if update}<button class="choice" disabled={updating} onclick={() => checkApp(true)}>Update Myriad-DL to {update}</button>{/if}
+  </div>
+{/if}
+<h1>Downloads</h1>
+<div class="flex flex-wrap gap-5 items-center mb-5">
+  <label class="flex items-center gap-2 mb-0" title="Limit each yt-dlp, gallery-dl, aria2 and N_m3u8DL-RE transfer. Set to zero for unlimited speed.">
+    Max download speed
+    <input class="field w-32" type="number" min="0" max="1000000" step="1" value={speed}
+      onchange={event => {
+        if (!event.currentTarget.checkValidity()) { event.currentTarget.value = String(speed); return; }
+        speed = Number(event.currentTarget.value);
+        preference("speed", String(speed));
+      }} />
+    KiB/s
+    <button class="link" aria-pressed={!speed} onclick={() => { speed = 0; preference("speed","0"); }}>Unlimited{speed ? "" : " ✓"}</button>
+  </label>
+  <label class="flex items-center gap-2 mb-0" title="Ask before downloading a complete channel, account, gallery or playlist.">
+    <input type="checkbox" bind:checked={warning} onchange={() => preference("warning", warning ? "on" : "off")} />
+    Warn before collection downloads
+  </label>
+  <label class="flex items-center gap-2 mb-0" title="Use WebView2 hardware acceleration for the Windows interface. Restart to apply.">
+    <input type="checkbox" bind:checked={gpu} onchange={() => preference("gpu",gpu ? "on" : "off")} />
+    GPU acceleration
+  </label>
+</div>
 <h1>Appearance</h1>
 <div class="flex flex-wrap gap-4 items-center mb-5">
-  <select aria-label="Theme" class="field" value={theme.mode}
+  <select aria-label="Theme" title="Choose a light or dark interface" class="field" value={theme.mode}
     onchange={event => save({ ...theme, mode: event.currentTarget.value })}>
     <option value="dark">Dark</option><option value="light">Light</option>
   </select>
-  <label class="flex items-center gap-2 mb-0">Background opacity
+  <label class="flex items-center gap-2 mb-0" title="Adjust the tint over the desktop blur.">Background opacity
     <input type="range" min="30" max="100" value={theme.opacity} disabled={!theme.transparent}
       oninput={event => document.documentElement.style.setProperty("--opacity", String(event.currentTarget.valueAsNumber / 100))}
       onchange={event => save({ ...theme, opacity: event.currentTarget.valueAsNumber })} />
     {theme.opacity}%
   </label>
   <label class="flex items-center gap-2 mb-0">
-    <input type="checkbox" checked={theme.transparent}
+    <input type="checkbox" title="Blur the desktop behind Myriad-DL." checked={theme.transparent}
       onchange={event => save({ ...theme, transparent: event.currentTarget.checked })} /> Acrylic transparency
   </label>
-  <label class="choice theme-file">Import theme
+  <label class="choice theme-file" title="Load a JSON theme up to 4 KB.">Import theme
     <input class="sr-only" type="file" accept=".json" onchange={event => {
       importTheme(event.currentTarget.files?.[0]);
       event.currentTarget.value = "";
@@ -99,9 +156,14 @@
 
 <h1>Authentication</h1>
 <div class="flex flex-wrap items-center gap-2 mb-5">
-  <select class="field" aria-label="Browser" value={mode} onchange={event => {
-    if (event.currentTarget.value === "firefox") { session("none"); mode = "firefox"; }
-    else session("none");
+  <select class="field" aria-label="Browser" title="Allow automatic Firefox access only when a source requires sign-in. The selection lasts for this launch." disabled={busy} value={mode} onchange={async event => {
+    const next = event.currentTarget.value;
+    if (next === "firefox" && profiles.length === 1) await session(next, profiles[0]);
+    else {
+      await session("none");
+      mode = next;
+      if (next === "firefox") message = profiles.length ? "Select a Firefox profile." : "No Firefox profiles found.";
+    }
   }}>
     <option value="none">No browser</option>
     <option value="firefox">Firefox</option>
@@ -109,12 +171,12 @@
     {#if mode === "instagram"}<option value="instagram">Instaloader</option>{/if}
   </select>
   {#if mode === "firefox"}
-    <select class="field" aria-label="Firefox profile" value={profile} onchange={event => session("firefox",event.currentTarget.value)}>
+    <select class="field" aria-label="Firefox profile" title="Retry sign-in requests using this profile." disabled={busy} value={profile} onchange={event => session("firefox",event.currentTarget.value)}>
       <option value="" disabled>{profiles.length ? "Select profile" : "No profiles found"}</option>
       {#each profiles as path}<option value={path}>{path.split(/[\\/]/).pop()}</option>{/each}
     </select>
   {/if}
-  <button class="choice" onclick={importCookies}>Import cookie file</button>
+  <button class="choice" title="Use a Netscape-format cookie file for this launch." onclick={importCookies}>Import cookie file</button>
   <button class="choice" onclick={instagramSession} title="Select your own trusted Instaloader session file">Use Instaloader session</button>
-  <button class="choice" onclick={() => session("none")}>Clear session</button>
+  <button class="choice" title="Stop using the selected session for new requests." disabled={busy} onclick={() => session("none")}>Clear session</button>
 </div>
