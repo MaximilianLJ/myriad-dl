@@ -402,7 +402,7 @@
       {#each ["Core engines", "Core utility", "Optional integrations"] as group, index}
         <h2>{group}</h2>
         <div class="packages">
-          {#each tools.filter(tool => (tool.planned ? 2 : tool.name === "FFmpeg" ? 1 : 0) === index) as tool}
+          {#each tools.filter(tool => (tool.name === "FFmpeg" ? 1 : ["yt-dlp", "gallery-dl"].includes(tool.name) ? 0 : 2) === index) as tool}
             <article>
               <div class="flex items-center justify-between gap-2">
                 <strong>{tool.name}</strong>

@@ -103,7 +103,7 @@ impl Queue {
                         || d.len() != 10
                         || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
             })
-            || request.source.engine == Engine::GalleryDl && !request.format.is_empty()
+            || request.source.engine != Engine::YtDlp && !request.format.is_empty()
         {
             return Err("Unsupported download option.".into());
         }
@@ -219,12 +219,32 @@ fn download(request: Request, queue: &Queue, id: usize) -> Result<(), String> {
     }
     std::fs::create_dir_all(&path).map_err(|_| "Cannot create destination folder.")?;
     let mut cmd = source.engine.download_command(&request, &path)?;
+    let direct = match source.engine {
+        Engine::Aria2 => Some(path.join(folder(&source.title))),
+        Engine::Stream => Some(path.join(folder(&source.title)).with_extension("mp4")),
+        _ => None,
+    };
     let mut jobs = queue.0.lock().unwrap();
     if jobs[id].status == "Cancelled" {
         return Ok(());
     }
+    if let Some(file) = &direct {
+        jobs[id].file = file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if file.is_file() {
+            jobs[id].completed = 1;
+            return Ok(());
+        }
+    }
     let mut child = cmd
-        .arg("--")
+        .args(if source.engine == Engine::Stream {
+            &[][..]
+        } else {
+            &["--"][..]
+        })
         .arg(&source.url)
         .stdout(Stdio::piped())
         .spawn()
@@ -243,6 +263,13 @@ fn download(request: Request, queue: &Queue, id: usize) -> Result<(), String> {
         }
     }
     if child.lock().unwrap().wait().is_ok_and(|s| s.success()) {
+        if let Some(file) = direct {
+            if !file.is_file() {
+                return Err("Expected output file was not created.".into());
+            }
+            queue.0.lock().unwrap()[id].completed = 1;
+            crate::history::record(&file.to_string_lossy(), source)?;
+        }
         history_error.map_or(Ok(()), Err)
     } else {
         Err("Download failed. Check access and installed tools.".into())
@@ -259,6 +286,43 @@ impl Engine {
         let types = &request.types;
         let source = &request.source;
         match self {
+            Engine::Aria2 => {
+                cmd.args([
+                    "--no-conf",
+                    "--summary-interval=1",
+                    "--console-log-level=warn",
+                    "--auto-file-renaming=false",
+                    "--allow-overwrite=false",
+                    "--continue=true",
+                    "--max-connection-per-server=4",
+                    "--split=4",
+                    "--dir",
+                ])
+                .arg(path)
+                .arg("--out")
+                .arg(folder(&source.title));
+            }
+            Engine::Stream => {
+                if !available("ffmpeg") {
+                    return Err("Stream merging requires FFmpeg.".into());
+                }
+                let name = PathBuf::from(folder(&source.title));
+                cmd.args([
+                    "--auto-select",
+                    "--no-log",
+                    "--write-meta-json",
+                    "false",
+                    "--no-ansi-color",
+                    "--save-dir",
+                ])
+                .arg(path)
+                .arg("--tmp-dir")
+                .arg(path)
+                .arg("--save-name")
+                .arg(name.file_stem().unwrap_or_default())
+                .arg("--ffmpeg-binary-path")
+                .arg(super::packages::binary("ffmpeg"));
+            }
             Engine::YtDlp => {
                 cmd.args([
                     "--windows-filenames",

@@ -79,7 +79,7 @@ pub fn registry() -> Vec<Package> {
         .iter()
         .enumerate()
         .map(|(index, &(name, description, license, _))| {
-            let planned = index >= 3;
+            let planned = index == 3 || index >= 6;
             Package {
                 name,
                 description,
@@ -88,7 +88,11 @@ pub fn registry() -> Vec<Package> {
                 version: if planned {
                     None
                 } else {
-                    version(&name.to_lowercase())
+                    version(match name {
+                        "aria2" => "aria2c",
+                        "FFmpeg" => "ffmpeg",
+                        _ => name,
+                    })
                 },
                 installable: !planned && cfg!(all(windows, target_arch = "x86_64")),
             }
@@ -140,6 +144,7 @@ pub fn version(name: &str) -> Option<String> {
     Some(
         line.lines()
             .next()?
+            .trim_start_matches("aria2 version ")
             .trim_start_matches("ffmpeg version ")
             .split_whitespace()
             .next()?
@@ -155,7 +160,17 @@ pub fn install(name: &str) -> Result<(), String> {
         io::{Read, Write},
         time::Duration,
     };
+    let name = match name {
+        "aria2" => "aria2c",
+        "n_m3u8dl-re" => "N_m3u8DL-RE",
+        name => name,
+    };
     let (repo, asset) = match name {
+        "aria2c" => ("aria2/aria2", "aria2-1.37.0-win-64bit-build1.zip"),
+        "N_m3u8DL-RE" => (
+            "nilaoda/N_m3u8DL-RE",
+            "N_m3u8DL-RE_v0.6.0-beta_win-x64_20260629.zip",
+        ),
         "yt-dlp" => ("yt-dlp/yt-dlp", "yt-dlp.exe"),
         "gallery-dl" => ("gdl-org/builds", "gallery-dl_windows.exe"),
         "ffmpeg" => ("yt-dlp/FFmpeg-Builds", "ffmpeg-master-latest-win64-gpl.zip"),
@@ -177,7 +192,12 @@ pub fn install(name: &str) -> Result<(), String> {
         .map_err(|_| "Network initialization failed.")?;
     let release: Value = client
         .get(format!(
-            "https://api.github.com/repos/{repo}/releases/latest"
+            "https://api.github.com/repos/{repo}/releases/{}",
+            if name == "N_m3u8DL-RE" {
+                "tags/v0.6.0-beta"
+            } else {
+                "latest"
+            }
         ))
         .send()
         .and_then(|r| r.error_for_status())
@@ -187,7 +207,12 @@ pub fn install(name: &str) -> Result<(), String> {
         .as_array()
         .and_then(|items| items.iter().find(|f| f["name"] == asset))
         .ok_or("Missing release asset.")?;
-    let digest = file["digest"].as_str().ok_or("Missing release checksum.")?;
+    let digest = if name == "aria2c" {
+        // Microsoft WinGet manifest for aria2.aria2 1.37.0, x64.
+        "sha256:67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288"
+    } else {
+        file["digest"].as_str().ok_or("Missing release checksum.")?
+    };
     let url = file["browser_download_url"]
         .as_str()
         .filter(|url| url.starts_with(&format!("https://github.com/{repo}/releases/download/")))
@@ -215,14 +240,19 @@ pub fn install(name: &str) -> Result<(), String> {
     if digest != format!("sha256:{:x}", hash.finalize()) {
         return Err("Package checksum mismatch.".into());
     }
-    if name == "ffmpeg" {
+    if asset.ends_with(".zip") {
         let mut zip = zip::ZipArchive::new(temp.reopen().map_err(|_| "Could not reopen archive.")?)
             .map_err(|_| "Invalid FFmpeg archive.")?;
-        for exe in ["ffprobe.exe", "ffmpeg.exe"] {
+        let executables = match name {
+            "ffmpeg" => &["ffprobe.exe", "ffmpeg.exe"][..],
+            "aria2c" => &["aria2c.exe"][..],
+            _ => &["N_m3u8DL-RE.exe"][..],
+        };
+        for exe in executables {
             let index = zip
                 .file_names()
-                .position(|f| f.ends_with(&format!("/bin/{exe}")))
-                .ok_or("Missing FFmpeg component.")?;
+                .position(|f| f.rsplit('/').next() == Some(*exe))
+                .ok_or("Missing archive component.")?;
             let mut input = zip.by_index(index).map_err(|_| "Could not read archive.")?;
             let mut output = tempfile::NamedTempFile::new_in(&dir)
                 .map_err(|_| "Could not prepare installation.")?;

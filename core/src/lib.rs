@@ -16,6 +16,8 @@ use url::Url;
 pub enum Engine {
     YtDlp,
     GalleryDl,
+    Aria2,
+    Stream,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -36,11 +38,14 @@ impl Engine {
         match self {
             Self::YtDlp => "yt-dlp",
             Self::GalleryDl => "gallery-dl",
+            Self::Aria2 => "aria2c",
+            Self::Stream => "N_m3u8DL-RE",
         }
     }
 
     fn command(self) -> Command {
         let mut cmd = match self {
+            Self::Aria2 | Self::Stream => Command::new(packages::binary(self.name())),
             Engine::YtDlp => {
                 let mut cmd = Command::new(packages::binary(self.name()));
                 cmd.args([
@@ -72,7 +77,9 @@ impl Engine {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        session::apply(&mut cmd);
+        if matches!(self, Self::YtDlp | Self::GalleryDl) {
+            session::apply(&mut cmd);
+        }
         cmd.stdin(Stdio::null())
             .stderr(Stdio::null())
             .env("PYTHONUTF8", "1");
@@ -82,6 +89,7 @@ impl Engine {
     fn probe(self, url: &str, site: &str) -> Result<Option<Source>, std::io::Error> {
         let mut cmd = self.command();
         match self {
+            Self::Aria2 | Self::Stream => return Ok(None),
             Self::YtDlp => cmd.args([
                 "--dump-single-json",
                 "--flat-playlist",
@@ -160,6 +168,7 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
         dated: false,
     };
     match engine {
+        Engine::Aria2 | Engine::Stream => return None,
         Engine::YtDlp => {
             if let Some(entries) = data["entries"].as_array() {
                 if entries.is_empty() {
@@ -241,6 +250,10 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
 
 pub fn analyze(url: &str) -> Result<Source, String> {
     let site = host(url)?;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if let Some(source) = direct(url, &site) {
+        return Ok(source);
+    }
     let gallery_first = [
         "instagram.com",
         "flickr.com",
@@ -278,6 +291,53 @@ pub fn analyze(url: &str) -> Result<Source, String> {
         ));
     }
     Err("No accessible media found. Check the URL and source permissions.".into())
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn direct(url: &str, site: &str) -> Option<Source> {
+    let parsed = Url::parse(url).ok()?;
+    let name = parsed.path_segments()?.next_back()?;
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    let engine = match ext.as_str() {
+        "m3u8" | "mpd" => Engine::Stream,
+        "zip" | "pdf" | "7z" | "rar" | "tar" | "gz" | "bin" | "iso" => Engine::Aria2,
+        _ => return None,
+    };
+    if !available(engine.name()) {
+        return None;
+    }
+    let response = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .ok()?
+        .head(url)
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    if response
+        .headers()
+        .get("content-type")
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"))
+    {
+        return None;
+    }
+    Some(Source {
+        url: url.into(),
+        engine,
+        site: site.into(),
+        title: folder(name),
+        account: None,
+        total: Some(1),
+        types: vec![if engine == Engine::Stream {
+            "Videos"
+        } else {
+            "Other attachments"
+        }
+        .into()],
+        heights: vec![],
+        dated: false,
+    })
 }
 
 fn folder(name: &str) -> String {
