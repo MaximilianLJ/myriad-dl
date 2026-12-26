@@ -6,7 +6,9 @@ A desktop interface for downloading media you have permission to save. Windows 1
 
 Open Settings to check yt-dlp, gallery-dl and FFmpeg. On Windows x64, install missing tools there or supply them through PATH. Myriad-DL checks the upstream release digest and stores installed tools under `%LOCALAPPDATA%\Myriad-DL\tools`. Audio extraction requires FFmpeg.
 
-Paste an HTTP or HTTPS address, review the detected source, select the media types and destination, then click Download. Two transfers can run concurrently. History covers the current session. Preview probes inspect up to 101 items. The queue displays unknown totals as a question mark.
+Paste an HTTP or HTTPS address, review the detected source, select the media types and destination, then click Download. Paste more links to build a batch. Select a preview to customize the source. Two transfers can run concurrently. Preview probes inspect up to 101 items. The queue displays unknown totals as a question mark.
+
+History records saved files in a local SQLite database. Settings lets you select a media player. FFmpeg and ffprobe provide thumbnails and durations.
 
 ## Development
 

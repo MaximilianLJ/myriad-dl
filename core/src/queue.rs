@@ -233,11 +233,17 @@ fn download(request: Request, queue: &Queue, id: usize) -> Result<(), String> {
     let child = Arc::new(Mutex::new(child));
     jobs[id].process = Some(child.clone());
     drop(jobs);
+    let mut history_error = None;
     for line in BufReader::new(output).lines().map_while(Result::ok) {
         queue.0.lock().unwrap()[id].progress(&line);
+        if let Some(saved) = line.strip_prefix("saved:") {
+            if let Err(error) = crate::history::record(saved, source) {
+                history_error = Some(error);
+            }
+        }
     }
     if child.lock().unwrap().wait().is_ok_and(|s| s.success()) {
-        Ok(())
+        history_error.map_or(Ok(()), Err)
     } else {
         Err("Download failed. Check access and installed tools.".into())
     }

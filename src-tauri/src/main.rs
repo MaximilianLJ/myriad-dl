@@ -1,8 +1,57 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use myriad_core::history;
 use myriad_core::{Job, Queue, Request, Source};
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
+
+#[tauri::command]
+fn history_list() -> Result<Vec<history::Entry>, String> {
+    history::list()
+}
+
+#[tauri::command]
+async fn preview(id: i64) -> Result<Option<Vec<u8>>, String> {
+    tauri::async_runtime::spawn_blocking(move || history::preview(id))
+        .await
+        .map_err(|_| "Preview failed.".into())
+}
+
+#[tauri::command]
+fn media(app: tauri::AppHandle, id: i64, reveal: bool) -> Result<(), String> {
+    let path = history::path(id)?;
+    if reveal {
+        return app
+            .opener()
+            .reveal_item_in_dir(path)
+            .map_err(|_| "Cannot reveal file.".into());
+    }
+    let player = history::setting("player");
+    if !player.is_empty() && app.opener().open_path(&path, Some(player)).is_ok() {
+        return Ok(());
+    }
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|_| "Cannot open file.".into())
+}
+
+#[tauri::command]
+fn player(value: Option<String>) -> Result<String, String> {
+    if let Some(value) = value {
+        if !value.is_empty() && !std::path::Path::new(&value).is_file() {
+            return Err("Select an installed player.".into());
+        }
+        history::save_setting("player", &value)?;
+    }
+    Ok(history::setting("player"))
+}
+
+#[tauri::command]
+async fn players() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(history::players)
+        .await
+        .map_err(|_| "Player scan interrupted.".into())
+}
 
 #[tauri::command]
 async fn analyze(url: String) -> Result<Source, String> {
@@ -61,8 +110,20 @@ fn main() {
         .manage(Queue::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            analyze, enqueue, jobs, tools, install, upstream, control
+            analyze,
+            enqueue,
+            jobs,
+            tools,
+            install,
+            upstream,
+            control,
+            history_list,
+            preview,
+            media,
+            player,
+            players
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start Myriad-DL");

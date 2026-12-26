@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { downloadDir } from "@tauri-apps/api/path";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import {
     ArrowDownToLine, Check, CircleCheck, FolderOpen, History, Layers,
     Link2, LoaderCircle, Settings, UserRound, X
@@ -34,6 +35,59 @@
     version: string | null; planned: boolean; installable: boolean;
   };
   let page = $state("Download");
+  type Entry = {
+    id: number; path: string; title: string; account: string | null;
+    size: number; duration: number | null; saved: number;
+  };
+  let history = $state<Entry[]>([]);
+  let newest = $state(true);
+  let player = $state("");
+  let players = $state<string[]>([]);
+  let feedback = $state("");
+
+  async function navigate(name: string) {
+    page = name;
+    feedback = "";
+    try {
+      if (page === "History") history = await invoke<Entry[]>("history_list");
+      if (page === "Settings") player = await invoke<string>("player", { value: null });
+    } catch (reason) { feedback = String(reason); }
+  }
+
+  function thumbnail(node: HTMLImageElement, id: number) {
+    let url = "";
+    const observer = new IntersectionObserver(async ([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      const bytes = await invoke<number[] | null>("preview", { id });
+      if (bytes && node.isConnected) {
+        url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+        node.src = url;
+      }
+    });
+    observer.observe(node);
+    return () => { observer.disconnect(); URL.revokeObjectURL(url); };
+  }
+
+  async function fileAction(entry: Entry, action: string) {
+    try {
+      feedback = "";
+      if (action === "copy") {
+        await writeText(entry.path);
+        feedback = "Path copied";
+      } else await invoke("media", { id: entry.id, reveal: action === "reveal" });
+    } catch (reason) { feedback = String(reason); }
+  }
+
+  async function choosePlayer(value: string) {
+    try { player = await invoke<string>("player", { value }); }
+    catch (reason) { feedback = String(reason); }
+  }
+
+  async function browsePlayer() {
+    const path = await open({ multiple: false, directory: false });
+    if (typeof path === "string") await choosePlayer(path);
+  }
   let url = $state("");
   let batch = $state<Options>({ directory: "", subfolder: true, types: [], format: "", height: null, after: "", before: "" });
   let drafts = $state<Draft[]>([]);
@@ -166,7 +220,7 @@
   <div class="brand flex items-center gap-3"><img src={logo} alt="" width="32" /> Myriad-DL</div>
   <nav class="flex gap-1">
     {#each pages as item}
-      <button class={{ active: page === item.name }} onclick={() => page = item.name}>
+      <button class={{ active: page === item.name }} onclick={() => navigate(item.name)}>
         <item.icon size={17} />{item.name}
       </button>
     {/each}
@@ -305,13 +359,40 @@
       {/if}
     </aside>
   {:else if page === "History"}
-    <section><h1>History</h1>
-      {#each jobs.filter(job => job.status === "Complete") as job}
-        <article>{job.title}<small>{job.file}</small></article>
-      {:else}No completed downloads this session.{/each}
+    <section>
+      <div class="flex items-center justify-between">
+        <h1 class="mb-0">History</h1>
+        <button class="choice" onclick={() => newest = !newest}>{newest ? "Newest first" : "Oldest first"}</button>
+      </div>
+      {#if feedback}<p role="status">{feedback}</p>{/if}
+      {#each newest ? history : history.slice().reverse() as entry (entry.id)}
+        <article class="flex items-center gap-4">
+          <img class="thumbnail" {@attach (node: HTMLImageElement) => thumbnail(node, entry.id)} alt="" />
+          <div class="min-w-0 flex-1">
+            <strong class="block truncate">{entry.title}</strong>
+            <small class="truncate">{entry.account ?? ""} {entry.path.split(/[\\/]/).pop()}</small>
+            <small>{(entry.size / 1048576).toFixed(2)} MB · {entry.duration ? Math.round(entry.duration) + " s · " : ""}{new Date(entry.saved * 1000).toLocaleString()}</small>
+          </div>
+          <button class="choice" onclick={() => fileAction(entry, "play")}>Play</button>
+          <button class="choice" onclick={() => fileAction(entry, "reveal")}>Reveal</button>
+          <button class="choice" onclick={() => fileAction(entry, "copy")}>Copy path</button>
+        </article>
+      {:else}<p class="mt-4">No completed downloads.</p>{/each}
     </section>
   {:else}
     <section>
+      <h1>Media player</h1>
+      <div class="flex gap-2 mb-5">
+        <select class="field flex-1" aria-label="Media player" value={player} onchange={event => choosePlayer(event.currentTarget.value)}>
+          <option value="">System default</option>
+          {#each [...new Set([player, ...players].filter(Boolean))] as path}
+            <option value={path}>{path}</option>
+          {/each}
+        </select>
+        <button class="choice" onclick={browsePlayer}>Browse</button>
+        <button class="choice" onclick={async () => { players = await invoke<string[]>("players"); feedback = players.length + " players found"; }}>Scan installed players</button>
+      </div>
+      {#if feedback}<p role="status">{feedback}</p>{/if}
       <div class="flex items-center justify-between mb-5">
         <h1 class="mb-0">Packages</h1>
         <button class="choice" onclick={checkTools}>Check again</button>

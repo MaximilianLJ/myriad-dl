@@ -1,4 +1,5 @@
 //! Shared media operations for desktop and command-line clients.
+pub mod history;
 pub mod packages;
 mod queue;
 pub use queue::{Job, Queue, Request};
