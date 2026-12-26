@@ -156,10 +156,12 @@ impl Queue {
     pub fn enqueue(&self, request: Request) -> Result<i64, String> {
         host(&request.source.url)?;
         request.validate_filters()?;
-        if !matches!(request.format.as_str(), "" | "MP3" | "M4A" | "MP4" | "WebM")
-            || request
-                .height
-                .is_some_and(|h| !request.source.heights.contains(&h))
+        if !matches!(
+            request.format.as_str(),
+            "" | "MP3" | "M4A" | "MP4" | "WebM" | "MKV" | "FLAC" | "WAV" | "Opus"
+        ) || request
+            .height
+            .is_some_and(|h| !request.source.heights.contains(&h))
             || request.source.engine != Engine::YtDlp && !request.format.is_empty()
         {
             return Err("Unsupported download option.".into());
@@ -517,7 +519,10 @@ impl Engine {
                 if let Some(height) = request.height {
                     cmd.args(["-S", &format!("res:{height}")]);
                 }
-                if types == &["Audio"]
+                if matches!(
+                    request.format.as_str(),
+                    "MP3" | "M4A" | "FLAC" | "WAV" | "Opus"
+                ) || types == &["Audio"]
                     && (source.types.contains(&"Videos".to_string()) || !request.format.is_empty())
                 {
                     if !ffmpeg {
@@ -533,7 +538,7 @@ impl Engine {
                     if !ffmpeg {
                         return Err("Changing container requires FFmpeg.".into());
                     }
-                    cmd.args(["--remux-video", &request.format.to_lowercase()]);
+                    cmd.args(["--recode-video", &request.format.to_lowercase()]);
                 } else if !ffmpeg {
                     cmd.args(["-f", "best"]);
                 }

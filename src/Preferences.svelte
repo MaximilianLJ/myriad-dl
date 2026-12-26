@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { formats } from "./formats";
+  let { standard = $bindable("") }: { standard: string } = $props();
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -88,6 +90,7 @@
       await apply(current ?? defaults);
       profiles = await invoke<string[]>("profiles");
       installed = await invoke<boolean>("installed");
+      standard = await invoke<string>("preference", {key:"format"});
       gpu = await invoke<string>("preference", {key:"gpu"}) !== "off";
       warning = await invoke<string>("preference", {key:"warning"}) !== "off";
       speed = Number(await invoke<string>("preference", {key:"speed"}));
@@ -105,6 +108,13 @@
   </div>
 {/if}
 <h1>Downloads</h1>
+<label class="flex items-center gap-2 mb-4" title="Default for compatible yt-dlp downloads. Conversion requires FFmpeg. Audio formats extract the audio track.">
+  Default format
+  <select class="field" bind:value={standard} onchange={() => preference("format",standard)}>
+    <option value="">Original</option>
+    {#each formats as format}<option value={format}>{format}</option>{/each}
+  </select>
+</label>
 <div class="flex flex-wrap gap-5 items-center mb-5">
   <label class="flex items-center gap-2 mb-0" title="Limit each yt-dlp, gallery-dl, aria2 and N_m3u8DL-RE transfer. Set to zero for unlimited speed.">
     Max download speed
@@ -136,7 +146,13 @@
     <input type="range" min="30" max="100" value={theme.opacity} disabled={!theme.transparent}
       oninput={event => document.documentElement.style.setProperty("--opacity", String(event.currentTarget.valueAsNumber / 100))}
       onchange={event => save({ ...theme, opacity: event.currentTarget.valueAsNumber })} />
-    {theme.opacity}%
+    <input class="field w-20" type="number" aria-label="Background opacity percentage" min="30" max="100" step="1"
+      value={theme.opacity} disabled={!theme.transparent}
+      onchange={event => {
+        const input = event.currentTarget;
+        if (!input.value || !input.checkValidity()) { input.value = String(theme.opacity); return; }
+        save({ ...theme, opacity: input.valueAsNumber });
+      }} />%
   </label>
   <label class="flex items-center gap-2 mb-0">
     <input type="checkbox" title="Blur the desktop behind Myriad-DL." checked={theme.transparent}

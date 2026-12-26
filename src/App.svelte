@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { formats, audioFormats } from "./formats";
   import Preferences from "./Preferences.svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
@@ -158,9 +159,8 @@
   const choices = $derived(source?.types ?? [...new Set(drafts.flatMap(d => d.source.types))]);
   const audio = $derived(options.types.length === 1 && options.types[0] === "Audio");
   const ffmpeg = $derived(tools.find(t => t.name === "FFmpeg"));
-  const formats = $derived(source?.engine === "yt-dlp" && ffmpeg?.version
-    ? audio || !source.types.includes("Videos") ? ["MP3", "M4A"] : ["MP4", "WebM"] : []);
-  let search = $state("");
+  let standard = $state("");
+  const compatible = $derived(!source || source.types.includes("Videos") ? formats : audioFormats);
   let installing = $state("");
   let installError = $state("");
   let jobs = $state<Job[]>([]);
@@ -301,7 +301,7 @@
           }
           drafts.push({source:result});
           if (drafts.length > 1) current = -1;
-          search = "";
+
         } catch (reason) {
           if (generation === revision) error = String(reason);
         } finally { if (generation === revision) pending--; }
@@ -314,7 +314,7 @@
     stop(draft);
     drafts = drafts.filter(d => d !== draft);
     current = -1;
-    search = "";
+
   }
 
   function clearDownloads() {
@@ -323,7 +323,7 @@
     for (const draft of drafts) stop(draft);
     drafts = [];
     current = -1;
-    search = "";
+
     detect("");
   }
 
@@ -336,7 +336,7 @@
     else if (options.types.includes(type)) options.types = options.types.filter(item => item !== type);
     else options.types = [...options.types, type];
     options.format = "";
-    search = "";
+
     options.height = null;
   }
 
@@ -359,7 +359,10 @@
         const settings = draft.override ?? batch;
         const types = settings.types.filter(t => draft.source.types.includes(t));
         if (settings.types.length && !types.length || count(draft) === 0) continue;
-        const request = { ...settings, source:{...draft.source,total:count(draft)}, types, planned:draft.plan?.total != null,
+        const chosen = settings.format || standard;
+        const format = draft.source.engine === "yt-dlp" && chosen !== "Original"
+          && (audioFormats.includes(chosen) || types[0] !== "Audio" && draft.source.types.includes("Videos")) ? chosen : "";
+        const request = { ...settings, format, source:{...draft.source,total:count(draft)}, types, planned:draft.plan?.total != null,
           after: draft.source.dated ? settings.after : "", before: draft.source.dated ? settings.before : "" };
         if (!draft.scan && waiting.includes(draft)) draft.override = {...settings};
         draft.job = await invoke<number>("enqueue", {request});
@@ -370,7 +373,7 @@
       batch.types = [];
       batch.format = batch.before = batch.after = "";
       batch.height = null;
-      search = "";
+
       detect("");
       jobs = await invoke<Job[]>("jobs");
     } catch (reason) { error = String(reason); }
@@ -419,7 +422,7 @@
             {/if}
         <div class="flex items-center gap-2">
           <button class={["preview", "min-w-0 flex-1 text-left", { active: current === index }]}
-            onclick={() => { current = index; search = ""; draft.override ??= { ...batch, types: batch.types.filter(t => draft.source.types.includes(t)) }; }}>
+            onclick={() => { current = index; draft.override ??= { ...batch, types: batch.types.filter(t => draft.source.types.includes(t)) }; }}>
             {#each draft.plan?.previews ?? draft.source.previews as image}
               <img class="source-image" loading="lazy" referrerpolicy="no-referrer" src={image} alt="" />
             {/each}
@@ -455,8 +458,8 @@
         {:else if error}
           <span class="error">{error}</span>
         {:else if current >= 0}
-          <button class="link" onclick={() => { drafts[current].override = undefined; current = -1; search = ""; }}>Use batch settings</button>
-          <button class="link" onclick={() => { current = -1; search = ""; }}>Edit batch</button>
+          <button class="link" onclick={() => { drafts[current].override = undefined; current = -1; }}>Use batch settings</button>
+          <button class="link" onclick={() => { current = -1; }}>Edit batch</button>
         {:else if drafts.length}
           <strong>Batch settings</strong>
         {:else}
@@ -473,22 +476,20 @@
           </button>
         {/each}
       </div>
-      {#if source?.engine === "yt-dlp"}
-        {#if formats.length}
+      {#if source?.engine === "yt-dlp" || !source && drafts.some(d => d.source.engine === "yt-dlp")}
+        {#if ffmpeg?.version}
           <label for="format" class="mt-4">Format</label>
-          <div class="field">
-            <input id="format" list="formats" placeholder="Original" value={search || options.format}
-              oninput={event => { search = event.currentTarget.value; options.format = formats.includes(search) ? search : ""; }} />
-            <datalist id="formats"><option value="Original"></option>
-              {#each formats as format}<option value={format}></option>{/each}
-            </datalist>
-          </div>
+          <select class="field w-full" id="format" bind:value={options.format}>
+            <option value="">Default ({standard || "Original"})</option>
+            <option value="Original">Original</option>
+            {#each compatible as format}<option value={format}>{format}</option>{/each}
+          </select>
         {:else if ffmpeg?.installable}
           <button class="link" onclick={() => install("FFmpeg")} disabled={!!installing}>
             {installing ? "Installing…" : "Install FFmpeg for conversion"}
           </button>
         {/if}
-        {#if !audio && source.heights.length}
+        {#if !audio && source?.heights.length}
           <label for="quality">Quality</label>
           <select class="field w-full" id="quality" bind:value={options.height}>
             <option value={null}>Best available</option>
@@ -647,7 +648,7 @@
     </section>
   {/if}
   <section hidden={page !== "Settings"} class="preferences">
-    <Preferences />
+    <Preferences bind:standard />
     <small>Myriad-DL v{version} · Maximilian Jäger (MaximilianLJ)</small>
   </section>
 </main>

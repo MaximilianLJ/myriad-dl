@@ -47,6 +47,13 @@ fn backdrop(window: tauri::WebviewWindow, transparent: bool, dark: bool) -> Resu
 #[tauri::command]
 fn preference(key: String, value: Option<String>) -> Result<String, String> {
     match key.as_str() {
+        "format"
+            if value.as_deref().is_none_or(|v| {
+                matches!(
+                    v,
+                    "" | "MP3" | "M4A" | "MP4" | "WebM" | "MKV" | "FLAC" | "WAV" | "Opus"
+                )
+            }) => {}
         "gpu" | "warning" if value.as_deref().is_none_or(|v| matches!(v, "on" | "off")) => (),
         "speed"
             if value

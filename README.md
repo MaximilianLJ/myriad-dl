@@ -8,6 +8,8 @@ In an installed Windows copy, go to Settings and select Check for app updates. M
 
 ## Downloading
 
+Choose **Default format** in Settings for yt-dlp downloads. Select Original, MP3, M4A, FLAC, WAV, Opus, MP4, WebM or MKV. Audio formats extract the audio track. Conversion requires FFmpeg. Use Format on the Download page to override the default for a source or batch.
+
 Myriad-DL checks PATH, common Windows installation folders and its own tools directory. Open Settings to review detected versions and install missing tools. Check for updates compares yt-dlp and gallery-dl with upstream releases on Windows. Use the original package manager for system installations. The interactive Windows installer offers unchecked options for missing integrations. Myriad-DL checks the upstream release digest and stores installed tools under `%LOCALAPPDATA%\Myriad-DL\tools`. Audio extraction requires FFmpeg.
 
 Paste one or more HTTP or HTTPS links. Click a platform heading to collapse the group. Playlists have their own group and inclusion checkboxes. Select a preview to customize a source. YouTube and X previews use public thumbnail URLs when available.
