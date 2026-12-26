@@ -1,0 +1,11 @@
+node_modules/
+dist/
+target/
+distribution/
+*.log
+.env*
+*.sqlite*
+*.part
+cookies*.txt
+src-tauri/gen/
+.tools/
