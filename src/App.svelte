@@ -20,7 +20,7 @@
     previews: string[]; platform: string;
   };
   type Options = {
-    directory: string; subfolder: boolean; source_folder: boolean; types: string[];
+    directory: string; subfolder: boolean; source_folder: boolean; playlist_folder: boolean; types: string[];
     format: string; height: number | null; after: string; before: string;
   };
   type Plan = { count: number; total: number | null; previews: string[]; types: string[] };
@@ -123,7 +123,7 @@
     if (typeof path === "string") await choosePlayer(path);
   }
   let url = $state("");
-  let batch = $state<Options>({ directory: "", subfolder: true, source_folder: false, types: [], format: "", height: null, after: "", before: "" });
+  let batch = $state<Options>({ directory: "", subfolder: true, source_folder: false, playlist_folder: false, types: [], format: "", height: null, after: "", before: "" });
   let drafts = $state<Draft[]>([]);
   let current = $state(-1);
   let tools = $state<Package[]>([]);
@@ -156,6 +156,13 @@
   }
   const source = $derived(drafts[current]?.source ?? (drafts.length === 1 ? drafts[0].source : undefined));
   const options = $derived(drafts[current]?.override ?? batch);
+  const hasPlaylist = $derived(source ? source.playlist : drafts.some(d => d.source.playlist));
+  $effect(() => {
+    if (batch.playlist_folder && !drafts.some(d => d.source.playlist)) {
+      batch.playlist_folder = false;
+      batch.subfolder = true;
+    }
+  });
   const choices = $derived(source?.types ?? [...new Set(drafts.flatMap(d => d.source.types))]);
   const audio = $derived(options.types.length === 1 && options.types[0] === "Audio");
   const ffmpeg = $derived(tools.find(t => t.name === "FFmpeg"));
@@ -365,7 +372,7 @@
           && (audioFormats.includes(chosen) || types[0] !== "Audio" && draft.source.types.includes("Videos")) ? chosen : "";
         const height = draft.source.engine === "yt-dlp" && !audioFormats.includes(format) && types[0] !== "Audio" && draft.source.types.includes("Videos")
           ? settings.height ?? quality : 0;
-        const request = { ...settings, format, height: height || null, source:{...draft.source,total:count(draft)}, types, planned:draft.plan?.total != null,
+        const request = { ...settings, playlist_folder: settings.playlist_folder && draft.source.playlist, format, height: height || null, source:{...draft.source,total:count(draft)}, types, planned:draft.plan?.total != null,
           after: draft.source.dated ? settings.after : "", before: draft.source.dated ? settings.before : "" };
         if (!draft.scan && waiting.includes(draft)) draft.override = {...settings};
         draft.job = await invoke<number>("enqueue", {request});
@@ -425,7 +432,7 @@
             {/if}
         <div class="flex items-center gap-2">
           <button class={["preview", "min-w-0 flex-1 text-left", { active: current === index }]}
-            onclick={() => { current = index; draft.override ??= { ...batch, types: batch.types.filter(t => draft.source.types.includes(t)) }; }}>
+            onclick={() => { current = index; draft.override ??= { ...batch, playlist_folder: batch.playlist_folder && draft.source.playlist, types: batch.types.filter(t => draft.source.types.includes(t)) }; }}>
             {#each draft.plan?.previews ?? draft.source.previews as image}
               <img class="source-image" loading="lazy" referrerpolicy="no-referrer" src={image} alt="" />
             {/each}
@@ -519,8 +526,15 @@
           <input type="checkbox" bind:checked={options.source_folder} /> Create source folder
         </label>
         <label class="folder flex items-start gap-2" title="Create a subfolder named after the detected account or channel, inside the source folder when enabled.">
-          <input type="checkbox" bind:checked={options.subfolder} /> Create account folder
+          <input type="checkbox" bind:checked={options.subfolder}
+            onchange={() => { if (options.subfolder) options.playlist_folder = false; }} /> Create account folder
         </label>
+        {#if hasPlaylist}
+          <label class="folder flex items-start gap-2" title="Group downloads by playlist name. When enabled with a source folder, the playlist goes inside it.">
+            <input type="checkbox" bind:checked={options.playlist_folder}
+              onchange={() => { if (options.playlist_folder) options.subfolder = false; }} /> Create playlist folder
+          </label>
+        {/if}
       </div>
       {#if selectedDrafts.length}
         <small aria-live="polite">{selectedDrafts.some(d => count(d) === null) ? summary(selectedDrafts) + " · Discovery in progress" : summary(selectedDrafts) + " will be downloaded"}</small>

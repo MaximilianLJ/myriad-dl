@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2
+
+Early development prerelease for Windows x64. When you add a playlist, choose **Create playlist folder** under Destination to group its files by playlist name. Selecting it turns off account grouping. Enable **Create source folder** for `Destination/Platform/Playlist`.
+
+The Windows installer is unsigned. Linux packages are experimental and have not been tested across distributions. Report bugs through [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues) with your version, operating system and reproduction steps. Keep credentials and cookies private.
+
 ## v0.2.1
 
 Early development prerelease for Windows x64. Settings now remembers a default output format for yt-dlp. Choose Original, MP3, M4A, FLAC, WAV, Opus, MP4, WebM or MKV. Override it per download or batch. Set a preferred video quality for supported providers such as YouTube. Conversion requires FFmpeg. Enter an exact background opacity percentage beside the slider. X discovery can retry with Firefox and Chrome or a specific browser.

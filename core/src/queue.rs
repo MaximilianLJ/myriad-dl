@@ -17,6 +17,8 @@ pub struct Request {
     #[serde(default)]
     pub source_folder: bool,
     #[serde(default)]
+    pub playlist_folder: bool,
+    #[serde(default)]
     pub planned: bool,
     pub types: Vec<String>,
     #[serde(default)]
@@ -35,7 +37,12 @@ impl Request {
         if self.source_folder {
             path.push(folder(super::platform(&host(&self.source.url)?)));
         }
-        if self.subfolder {
+        if self.playlist_folder {
+            if self.subfolder || !self.source.playlist || self.source.title.trim().is_empty() {
+                return Err("Choose a playlist and only one folder grouping.".into());
+            }
+            path.push(folder(&self.source.title));
+        } else if self.subfolder {
             if let Some(name) = &self.source.account {
                 path.push(folder(name));
             }
@@ -156,6 +163,7 @@ impl Queue {
     pub fn enqueue(&self, request: Request) -> Result<i64, String> {
         host(&request.source.url)?;
         request.validate_filters()?;
+        let path = request.destination()?;
         if !matches!(
             request.format.as_str(),
             "" | "MP3" | "M4A" | "MP4" | "WebM" | "MKV" | "FLAC" | "WAV" | "Opus"
@@ -166,7 +174,7 @@ impl Queue {
         {
             return Err("Unsupported download option.".into());
         }
-        if !request.directory.is_absolute() {
+        if !path.is_absolute() {
             return Err("Choose an absolute destination folder.".into());
         }
         let total = if request.planned
@@ -576,6 +584,29 @@ mod tests {
                 .join("Test_Channel")
         );
         assert!(request.validate_filters().is_err());
+    }
+    #[test]
+    fn playlist_folder_is_exclusive_and_sanitized() {
+        let mut request: Request = serde_json::from_value(serde_json::json!({
+            "source": {"url":"https://www.youtube.com/playlist?list=test","engine":"yt-dlp","site":"youtube.com","title":"Mix / 2026","account":"Creator","types":["Videos"],"heights":[],"dated":true,"playlist":true},
+            "source_folder":true,"playlist_folder":true,"subfolder":false,"directory":"downloads","types":[]
+        })).unwrap();
+        assert_eq!(
+            request.destination().unwrap(),
+            PathBuf::from("downloads")
+                .join("YouTube")
+                .join("Mix _ 2026")
+        );
+        request.source_folder = false;
+        assert_eq!(
+            request.destination().unwrap(),
+            PathBuf::from("downloads").join("Mix _ 2026")
+        );
+        request.subfolder = true;
+        assert!(request.destination().is_err());
+        request.subfolder = false;
+        request.source.playlist = false;
+        assert!(request.destination().is_err());
     }
     #[test]
     fn cancellation_cannot_be_overwritten_by_progress() {

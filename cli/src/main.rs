@@ -13,7 +13,7 @@ fn run(args: &[String]) -> Result<Value, String> {
             if !source.collection || !matches!(source.engine, myriad_core::Engine::GalleryDl | myriad_core::Engine::YtDlp) {
                 return Ok(json!({"total":source.total,"previews":source.previews,"types":source.types}));
             }
-            let request = Request {source, directory:PathBuf::new(), subfolder:false, source_folder:false, planned:false,
+            let request = Request {source, directory:PathBuf::new(), subfolder:false, source_folder:false, playlist_folder:false, planned:false,
                 types:vec![],format:String::new(),height:None,after:String::new(),before:String::new()};
             Ok(json!(myriad_core::planner::Planner::default().scan(1,request, |_| {})?))
         }
@@ -36,7 +36,7 @@ fn run(args: &[String]) -> Result<Value, String> {
         ["download",url,"--output",directory] | ["download",url,"--output",directory,"--type",_] => {
             let directory = std::path::absolute(PathBuf::from(directory)).map_err(|_|"Invalid output directory.")?;
             let id = queue.enqueue(Request {
-                planned:false, source_folder:false, source:analyze(url)?, directory, subfolder:false, types:words.get(5).map(|t|vec![t.to_string()]).unwrap_or_default(), format:String::new(),
+                planned:false, source_folder:false, playlist_folder:false, source:analyze(url)?, directory, subfolder:false, types:words.get(5).map(|t|vec![t.to_string()]).unwrap_or_default(), format:String::new(),
                 height:None,after:String::new(),before:String::new(),
             })?;
             let mut previous = String::new();

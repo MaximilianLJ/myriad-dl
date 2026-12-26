@@ -467,6 +467,7 @@ fn metadata_and_chat_use_the_requested_output() {
     ] {
         let request = Request {
             source_folder: false,
+            playlist_folder: false,
             planned: false,
             source: route(url).unwrap(),
             directory: dir.path().to_owned(),
