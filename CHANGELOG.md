@@ -1,10 +1,28 @@
 # Changelog
 
-## Unreleased
+## v0.1.5
+
+Early development release for Windows 11 x64. Linux packages are experimental.
 
 - Added Windows package installs and queue adapters for Patreon-DL, TwitchDownloaderCLI, Instaloader and spotDL.
 - Added Twitch chat export and rendering, optional Instaloader sessions and Spotify metadata manifests.
 - Bundled an agent skill for the standalone CLI and added the `--type` download option.
+
+### Installation
+
+Run the Windows installer or extract the portable archive with WebView2Loader.dll beside the application. Open Settings to install the engines you need. Patreon-DL requires Node.js 22, 24, 25 or 26 x64 with npm. Twitch rendering requires FFmpeg. Use only a trusted Instaloader session file you created yourself.
+
+Extract the CLI archive to a separate directory. To enable the agent skill, copy the `myriad-dl` folder from the skill archive into your agent's skills directory. See the [usage instructions](https://github.com/MaximilianLJ/myriad-dl/blob/v0.1.5/README.md).
+
+### Limitations
+
+spotDL exports metadata and candidate links. Patreon-DL skips protected and locked content. Account-only access depends on the provider. Local fixtures verified Patreon image downloads and Twitch chat rendering. Live Instagram downloads, Spotify matching and authenticated sessions remain unverified.
+
+Myriad-DL is GPL-3.0-or-later. Download tools are installed separately. See [third-party notices](https://github.com/MaximilianLJ/myriad-dl/blob/v0.1.5/THIRD_PARTY_NOTICES.md).
+
+Encountered a bug? Please report it through [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues). Include your operating system, application version, relevant logs and reproduction steps. Never include authentication cookies, credentials or private account data.
+
+Linux support is experimental. The available packages have not been comprehensively tested across distributions. Please report compatibility issues, installation problems and unexpected behaviour through GitHub Issues.
 
 ## v0.1.0
 

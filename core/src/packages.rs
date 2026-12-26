@@ -265,7 +265,7 @@ fn fetch_asset(
         time::Duration,
     };
     let client = reqwest::blocking::Client::builder()
-        .user_agent("Myriad-DL/0.1.0")
+        .user_agent(concat!("Myriad-DL/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
         .timeout(Duration::from_secs(300))
         .build()

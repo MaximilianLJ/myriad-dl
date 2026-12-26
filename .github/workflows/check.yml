@@ -20,6 +20,7 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p myriad-cli
       - run: target/release/myriad-cli.exe queue list --json
+      - run: target/release/myriad-cli.exe --version --json
       - run: npm run tauri build
       - uses: actions/upload-artifact@v7
         with:
@@ -29,6 +30,7 @@ jobs:
             target/release/myriad-cli.exe
             target/release/myriad-dl.exe
             target/release/bundle/nsis/*.exe
+            skills/myriad-dl/SKILL.md
   linux:
     runs-on: ubuntu-22.04
     steps:

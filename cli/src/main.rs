@@ -6,6 +6,7 @@ fn run(args: &[String]) -> Result<Value, String> {
     let queue = Queue::default();
     let words: Vec<_> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["--version"] => Ok(json!({"version":env!("CARGO_PKG_VERSION")})),
         ["analyze", url] => Ok(json!(analyze(url)?)),
         ["tools","list"] => Ok(json!(packages::registry())),
         ["tools","install", name] => {
