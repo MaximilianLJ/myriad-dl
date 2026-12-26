@@ -161,7 +161,7 @@ impl Queue {
             "" | "MP3" | "M4A" | "MP4" | "WebM" | "MKV" | "FLAC" | "WAV" | "Opus"
         ) || request
             .height
-            .is_some_and(|h| !request.source.heights.contains(&h))
+            .is_some_and(|h| request.source.engine != Engine::YtDlp || !(1..=16384).contains(&h))
             || request.source.engine != Engine::YtDlp && !request.format.is_empty()
         {
             return Err("Unsupported download option.".into());

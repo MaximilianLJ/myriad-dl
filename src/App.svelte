@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { formats, audioFormats } from "./formats";
+  import { formats, audioFormats, resolutions } from "./formats";
   import Preferences from "./Preferences.svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
@@ -160,6 +160,7 @@
   const audio = $derived(options.types.length === 1 && options.types[0] === "Audio");
   const ffmpeg = $derived(tools.find(t => t.name === "FFmpeg"));
   let standard = $state("");
+  let quality = $state(0);
   const compatible = $derived(!source || source.types.includes("Videos") ? formats : audioFormats);
   let installing = $state("");
   let installError = $state("");
@@ -362,7 +363,9 @@
         const chosen = settings.format || standard;
         const format = draft.source.engine === "yt-dlp" && chosen !== "Original"
           && (audioFormats.includes(chosen) || types[0] !== "Audio" && draft.source.types.includes("Videos")) ? chosen : "";
-        const request = { ...settings, format, source:{...draft.source,total:count(draft)}, types, planned:draft.plan?.total != null,
+        const height = draft.source.engine === "yt-dlp" && !audioFormats.includes(format) && types[0] !== "Audio" && draft.source.types.includes("Videos")
+          ? settings.height ?? quality : 0;
+        const request = { ...settings, format, height: height || null, source:{...draft.source,total:count(draft)}, types, planned:draft.plan?.total != null,
           after: draft.source.dated ? settings.after : "", before: draft.source.dated ? settings.before : "" };
         if (!draft.scan && waiting.includes(draft)) draft.override = {...settings};
         draft.job = await invoke<number>("enqueue", {request});
@@ -489,11 +492,12 @@
             {installing ? "Installing…" : "Install FFmpeg for conversion"}
           </button>
         {/if}
-        {#if !audio && source?.heights.length}
+        {#if !audio && !audioFormats.includes(options.format || standard) && (!source || source.types.includes("Videos"))}
           <label for="quality">Quality</label>
           <select class="field w-full" id="quality" bind:value={options.height}>
-            <option value={null}>Best available</option>
-            {#each source.heights as height}<option value={height}>{height}p</option>{/each}
+            <option value={null}>Default ({quality ? quality + "p" : "Best available"})</option>
+            <option value={0}>Best available</option>
+            {#each source?.heights.length ? source.heights : resolutions as height}<option value={height}>{height}p</option>{/each}
           </select>
         {/if}
       {/if}
@@ -648,7 +652,7 @@
     </section>
   {/if}
   <section hidden={page !== "Settings"} class="preferences">
-    <Preferences bind:standard />
+    <Preferences bind:standard bind:quality />
     <small>Myriad-DL v{version} · Maximilian Jäger (MaximilianLJ)</small>
   </section>
 </main>

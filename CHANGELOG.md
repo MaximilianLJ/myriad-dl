@@ -2,7 +2,7 @@
 
 ## v0.2.1
 
-Early development prerelease for Windows x64. Settings now remembers a default output format for yt-dlp. Choose Original, MP3, M4A, FLAC, WAV, Opus, MP4, WebM or MKV. Override it per download or batch. Conversion requires FFmpeg. Enter an exact background opacity percentage beside the slider.
+Early development prerelease for Windows x64. Settings now remembers a default output format for yt-dlp. Choose Original, MP3, M4A, FLAC, WAV, Opus, MP4, WebM or MKV. Override it per download or batch. Set a preferred video quality for supported providers such as YouTube. Conversion requires FFmpeg. Enter an exact background opacity percentage beside the slider.
 
 The Windows installer is unsigned. Linux packages are experimental and have not been tested across distributions. Report problems through [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues) with your version, operating system and reproduction steps. Keep credentials and cookies private.
 

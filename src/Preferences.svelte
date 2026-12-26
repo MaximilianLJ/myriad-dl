@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formats } from "./formats";
-  let { standard = $bindable("") }: { standard: string } = $props();
+  import { formats, resolutions } from "./formats";
+  let { standard = $bindable(""), quality = $bindable(0) }: { standard: string; quality: number } = $props();
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -90,6 +90,7 @@
       await apply(current ?? defaults);
       profiles = await invoke<string[]>("profiles");
       installed = await invoke<boolean>("installed");
+      quality = Number(await invoke<string>("preference", {key:"quality"}));
       standard = await invoke<string>("preference", {key:"format"});
       gpu = await invoke<string>("preference", {key:"gpu"}) !== "off";
       warning = await invoke<string>("preference", {key:"warning"}) !== "off";
@@ -108,6 +109,7 @@
   </div>
 {/if}
 <h1>Downloads</h1>
+<div class="flex flex-wrap gap-5">
 <label class="flex items-center gap-2 mb-4" title="Default for compatible yt-dlp downloads. Conversion requires FFmpeg. Audio formats extract the audio track.">
   Default format
   <select class="field" bind:value={standard} onchange={() => preference("format",standard)}>
@@ -115,6 +117,14 @@
     {#each formats as format}<option value={format}>{format}</option>{/each}
   </select>
 </label>
+<label class="flex items-center gap-2 mb-4" title="Prefer the highest available resolution up to this value. If none qualify, use the lowest available.">
+  Preferred video quality
+  <select class="field" bind:value={quality} onchange={() => preference("quality",String(quality))}>
+    <option value={0}>Best available</option>
+    {#each resolutions as height}<option value={height}>{height}p</option>{/each}
+  </select>
+</label>
+</div>
 <div class="flex flex-wrap gap-5 items-center mb-5">
   <label class="flex items-center gap-2 mb-0" title="Limit each yt-dlp, gallery-dl, aria2 and N_m3u8DL-RE transfer. Set to zero for unlimited speed.">
     Max download speed

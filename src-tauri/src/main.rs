@@ -55,6 +55,13 @@ fn preference(key: String, value: Option<String>) -> Result<String, String> {
                 )
             }) => {}
         "gpu" | "warning" if value.as_deref().is_none_or(|v| matches!(v, "on" | "off")) => (),
+        "quality"
+            if value.as_deref().is_none_or(|v| {
+                matches!(
+                    v,
+                    "0" | "144" | "240" | "360" | "480" | "720" | "1080" | "1440" | "2160"
+                )
+            }) => {}
         "speed"
             if value
                 .as_deref()
