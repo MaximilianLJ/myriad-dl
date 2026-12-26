@@ -1,6 +1,7 @@
 use super::{available, folder, host, Engine, Source, TYPES};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader},
     path::PathBuf,
     process::Stdio,
@@ -26,13 +27,9 @@ pub struct Request {
 
 #[derive(Clone, Serialize)]
 pub struct Job {
-    #[serde(skip)]
-    request: Option<Request>,
-    #[serde(skip)]
-    process: Option<Arc<Mutex<std::process::Child>>>,
-    id: usize,
+    pub id: usize,
     title: String,
-    status: String,
+    pub status: String,
     total: Option<usize>,
     completed: usize,
     file: String,
@@ -40,42 +37,44 @@ pub struct Job {
 }
 
 #[derive(Clone, Default)]
-pub struct Queue(Arc<Mutex<Vec<Job>>>);
+pub struct Queue(Arc<Mutex<HashMap<usize, Request>>>);
 
 impl Queue {
-    pub fn list(&self) -> Vec<Job> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|j| j.status != "Cleared")
-            .cloned()
-            .collect()
+    pub fn list(&self) -> Result<Vec<Job>, String> {
+        let db = crate::history::database()?;
+        db.execute("UPDATE queue SET status='Interrupted' WHERE status IN ('Queued','Downloading') AND heartbeat < unixepoch()-60",[]).map_err(|_|"Cannot check queue.")?;
+        let mut stmt = db
+            .prepare("SELECT id,title,status,total,completed,file,transfer FROM queue ORDER BY id")
+            .map_err(|_| "Cannot read queue.")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(Job {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    status: r.get(2)?,
+                    total: r.get(3)?,
+                    completed: r.get(4)?,
+                    file: r.get(5)?,
+                    transfer: r.get(6)?,
+                })
+            })
+            .map_err(|_| "Cannot read queue.")?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "Invalid queue record.".into())
     }
 
-    pub fn clear(&self) {
-        for job in self.0.lock().unwrap().iter_mut() {
-            if job.status == "Complete" {
-                job.status = "Cleared".into();
-                job.request = None;
-            }
-        }
+    pub fn clear(&self) -> Result<(), String> {
+        crate::history::database()?
+            .execute("DELETE FROM queue WHERE status='Complete'", [])
+            .map_err(|_| "Cannot clear queue.")?;
+        Ok(())
     }
 
     pub fn cancel(&self, id: usize) -> Result<(), String> {
-        let mut jobs = self.0.lock().unwrap();
-        let job = jobs.get_mut(id).ok_or("Unknown job.")?;
-        if !matches!(job.status.as_str(), "Queued" | "Downloading") {
+        let changed = crate::history::database()?.execute("UPDATE queue SET status='Cancelled' WHERE id=? AND status IN ('Queued','Downloading')",[id]).map_err(|_|"Cannot cancel job.")?;
+        if changed == 0 {
             return Err("Job is no longer active.".into());
         }
-        if let Some(process) = &job.process {
-            process
-                .lock()
-                .unwrap()
-                .kill()
-                .map_err(|_| "Could not stop the download.")?;
-        }
-        job.status = "Cancelled".into();
         Ok(())
     }
 
@@ -84,14 +83,18 @@ impl Queue {
             .0
             .lock()
             .unwrap()
-            .get(id)
-            .filter(|j| !matches!(j.status.as_str(), "Complete" | "Queued" | "Downloading"))
-            .and_then(|j| j.request.clone())
-            .ok_or("Job cannot be retried.")?;
-        self.enqueue(request)
+            .get(&id)
+            .cloned()
+            .ok_or("Retry is available in the original session.")?;
+        if self.list()?.iter().any(|j| {
+            j.id == id && matches!(j.status.as_str(), "Queued" | "Downloading" | "Complete")
+        }) {
+            return Err("Job cannot be retried.".into());
+        }
+        self.enqueue(request).map(|_| ())
     }
 
-    pub fn enqueue(&self, request: Request) -> Result<(), String> {
+    pub fn enqueue(&self, request: Request) -> Result<usize, String> {
         host(&request.source.url)?;
         if !matches!(request.format.as_str(), "" | "MP3" | "M4A" | "MP4" | "WebM")
             || request
@@ -117,67 +120,74 @@ impl Queue {
         {
             return Err("Unsupported media selection.".into());
         }
-        let mut jobs = self.0.lock().unwrap();
-        let id = jobs.len();
-        jobs.push(Job {
-            request: Some(request.clone()),
-            process: None,
-            id,
-            title: request.source.title.clone(),
-            status: "Queued".into(),
-            total: if request.after.is_empty()
-                && request.before.is_empty()
-                && (request.types.is_empty() || request.source.types.len() == 1)
-            {
-                request.source.total
-            } else {
-                None
-            },
-            completed: 0,
-            file: String::new(),
-            transfer: None,
-        });
+        let total = if request.after.is_empty()
+            && request.before.is_empty()
+            && (request.types.is_empty() || request.source.types.len() == 1)
+        {
+            request.source.total
+        } else {
+            None
+        };
+        let db = crate::history::database()?;
+        db.execute(
+            "INSERT INTO queue(title,status,total) VALUES (?,'Queued',?)",
+            rusqlite::params![request.source.title, total],
+        )
+        .map_err(|_| "Cannot queue download.")?;
+        let id = db.last_insert_rowid() as usize;
+        self.0.lock().unwrap().insert(id, request.clone());
         let queue = self.clone();
         thread::spawn(move || {
             loop {
-                let mut jobs = queue.0.lock().unwrap();
-                if jobs[id].status == "Cancelled" {
+                let active = db.execute(
+                    "UPDATE queue SET heartbeat=unixepoch() WHERE id=? AND status='Queued'",
+                    [id],
+                );
+                if !matches!(active, Ok(1)) {
                     return;
                 }
-                if jobs.iter().filter(|j| j.status == "Downloading").count() < 2
-                    && jobs
-                        .iter()
-                        .find(|j| j.status == "Queued")
-                        .is_some_and(|j| j.id == id)
-                {
-                    jobs[id].status = "Downloading".into();
+                let claimed = db.execute("UPDATE queue SET status='Downloading' WHERE id=? AND status='Queued' AND
+                    (SELECT count(*) FROM queue WHERE status='Downloading') < 2 AND id=(SELECT min(id) FROM queue WHERE status='Queued')",[id]);
+                if matches!(claimed, Ok(1)) {
                     break;
                 }
-                drop(jobs);
                 thread::sleep(std::time::Duration::from_millis(150));
             }
-            let result = download(request, &queue, id);
-            let mut jobs = queue.0.lock().unwrap();
-            let job = &mut jobs[id];
-            job.process = None;
-            if job.status == "Cancelled" {
-                return;
-            }
+            let mut job = Job {
+                id,
+                title: request.source.title.clone(),
+                status: "Downloading".into(),
+                total,
+                completed: 0,
+                file: String::new(),
+                transfer: None,
+            };
+            let result = download(request, &db, &mut job);
             job.status = match result {
                 Ok(()) if job.completed > 0 => {
-                    job.request = None;
+                    queue.0.lock().unwrap().remove(&id);
                     job.total = Some(job.completed);
                     "Complete".into()
                 }
                 Ok(()) => "No matching files".into(),
                 Err(error) => error,
             };
+            let _ = job.publish(&db);
         });
-        Ok(())
+        Ok(id)
     }
 }
 
 impl Job {
+    fn publish(&self, db: &rusqlite::Connection) -> Result<(), String> {
+        let updated = db.execute("UPDATE queue SET status=?, total=?, completed=?, file=?, transfer=?, heartbeat=unixepoch() WHERE id=? AND status='Downloading'",
+            rusqlite::params![self.status,self.total,self.completed,self.file,self.transfer,self.id]).map_err(|_|"Cannot update queue.")?;
+        if updated == 0 {
+            return Err("Job cancelled.".into());
+        }
+        Ok(())
+    }
+
     fn progress(&mut self, line: &str) {
         let Some((event, value)) = line.split_once(':') else {
             return;
@@ -209,7 +219,7 @@ impl Job {
     }
 }
 
-fn download(request: Request, queue: &Queue, id: usize) -> Result<(), String> {
+fn download(request: Request, db: &rusqlite::Connection, job: &mut Job) -> Result<(), String> {
     let source = &request.source;
     let mut path = request.directory.clone();
     if request.subfolder {
@@ -224,18 +234,15 @@ fn download(request: Request, queue: &Queue, id: usize) -> Result<(), String> {
         Engine::Stream => Some(path.join(folder(&source.title)).with_extension("mp4")),
         _ => None,
     };
-    let mut jobs = queue.0.lock().unwrap();
-    if jobs[id].status == "Cancelled" {
-        return Ok(());
-    }
+    job.publish(db)?;
     if let Some(file) = &direct {
-        jobs[id].file = file
+        job.file = file
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
         if file.is_file() {
-            jobs[id].completed = 1;
+            job.completed = 1;
             return Ok(());
         }
     }
@@ -250,24 +257,39 @@ fn download(request: Request, queue: &Queue, id: usize) -> Result<(), String> {
         .spawn()
         .map_err(|_| "Cannot start downloader.")?;
     let output = child.stdout.take().unwrap();
-    let child = Arc::new(Mutex::new(child));
-    jobs[id].process = Some(child.clone());
-    drop(jobs);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
     let mut history_error = None;
-    for line in BufReader::new(output).lines().map_while(Result::ok) {
-        queue.0.lock().unwrap()[id].progress(&line);
+    loop {
+        if let Err(error) = job.publish(db) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        let line = match receiver.recv_timeout(std::time::Duration::from_millis(300)) {
+            Ok(line) => line,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        job.progress(&line);
         if let Some(saved) = line.strip_prefix("saved:") {
             if let Err(error) = crate::history::record(saved, source) {
                 history_error = Some(error);
             }
         }
     }
-    if child.lock().unwrap().wait().is_ok_and(|s| s.success()) {
+    if child.wait().is_ok_and(|s| s.success()) {
         if let Some(file) = direct {
             if !file.is_file() {
                 return Err("Expected output file was not created.".into());
             }
-            queue.0.lock().unwrap()[id].completed = 1;
+            job.completed = 1;
             crate::history::record(&file.to_string_lossy(), source)?;
         }
         history_error.map_or(Ok(()), Err)
@@ -405,8 +427,6 @@ mod tests {
     #[test]
     fn progress_requires_known_total() {
         let mut job = Job {
-            request: None,
-            process: None,
             id: 0,
             title: String::new(),
             status: String::new(),

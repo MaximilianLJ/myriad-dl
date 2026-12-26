@@ -18,4 +18,6 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p myriad-cli
+      - run: target/release/myriad-cli.exe queue list --json
       - run: npm run tauri build

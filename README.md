@@ -14,6 +14,22 @@ Optional Windows integrations include aria2 for direct attachments and N_m3u8DL-
 
 Settings supports [custom themes](docs/THEMES.md) and opt-in Firefox profiles. A session uses the selected profile or an existing Netscape cookie file while the app runs. Myriad-DL keeps the selection in memory and delegates cookie handling to the engines. yt-dlp can update the selected cookie file. Clear session disables access for subsequent operations.
 
+## Command line
+
+The standalone Windows CLI is built with `cargo build -p myriad-cli --release` and distributed as `cli/myriad-dl.exe`. The desktop and CLI share package installations, history and queue status. Run the CLI from its own directory or add it to PATH.
+
+```sh
+myriad-dl analyze <url> --json
+myriad-dl download <url> --output <directory> --json
+myriad-dl queue list --json
+myriad-dl queue status <id> --json
+myriad-dl queue cancel <id>
+myriad-dl tools list --json
+myriad-dl tools install yt-dlp
+```
+
+Commands emit a single JSON result to stdout. Downloads wait for completion and emit progress snapshots to stderr. Exit codes are 0 for success, 1 for an operation failure and 2 for incorrect arguments. Queue retries are available in the original desktop session.
+
 ## Development
 
 On Windows, keep the generated WebView2Loader.dll next to the portable executable when using Rust's GNU target. The NSIS installer includes this file.

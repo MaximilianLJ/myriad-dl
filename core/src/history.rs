@@ -27,7 +27,11 @@ pub fn database() -> Result<Connection, String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS history (
         id INTEGER PRIMARY KEY, path TEXT UNIQUE, title TEXT, account TEXT, size INTEGER, duration REAL, saved INTEGER
     );
-    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL, total INTEGER,
+      completed INTEGER DEFAULT 0, file TEXT DEFAULT '', transfer REAL, heartbeat INTEGER DEFAULT (unixepoch())
+    );")
         .map_err(|_| "Cannot initialize database.")?;
     Ok(db)
 }

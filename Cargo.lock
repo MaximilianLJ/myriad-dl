@@ -2172,6 +2172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "myriad-cli"
+version = "0.1.0"
+dependencies = [
+ "myriad-core",
+ "serde_json",
+]
+
+[[package]]
 name = "myriad-core"
 version = "0.1.0"
 dependencies = [

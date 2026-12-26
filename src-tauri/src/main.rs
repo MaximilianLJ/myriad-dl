@@ -93,7 +93,7 @@ async fn analyze(url: String) -> Result<Source, String> {
 
 #[tauri::command]
 fn enqueue(queue: State<'_, Queue>, request: Request) -> Result<(), String> {
-    queue.enqueue(request)
+    queue.enqueue(request).map(|_| ())
 }
 
 #[tauri::command]
@@ -101,16 +101,13 @@ fn control(queue: State<'_, Queue>, action: String, id: usize) -> Result<(), Str
     match action.as_str() {
         "cancel" => queue.cancel(id),
         "retry" => queue.retry(id),
-        "clear" => {
-            queue.clear();
-            Ok(())
-        }
+        "clear" => queue.clear(),
         _ => Err("Invalid queue action.".into()),
     }
 }
 
 #[tauri::command]
-fn jobs(queue: State<'_, Queue>) -> Vec<Job> {
+fn jobs(queue: State<'_, Queue>) -> Result<Vec<Job>, String> {
     queue.list()
 }
 
