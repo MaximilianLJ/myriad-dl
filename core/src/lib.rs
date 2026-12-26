@@ -113,7 +113,7 @@ impl Engine {
                 "--playlist-end",
                 "1",
             ]),
-            Self::GalleryDl => cmd.args(["--dump-json", "--range", "1-5"]),
+            Self::GalleryDl => cmd.args(["--resolve-json", "--range", "1-5"]),
             _ => unreachable!("Only metadata engines support probing"),
         };
         cmd.stderr(Stdio::piped());

@@ -143,7 +143,7 @@ impl Planner {
         host(&source.url)?;
         let mut cmd = engine.command();
         match engine {
-            Engine::GalleryDl => cmd.args(["--dump-json", "-o", "output.jsonl=true"]),
+            Engine::GalleryDl => cmd.args(["--resolve-json", "-o", "output.jsonl=true"]),
             Engine::YtDlp => {
                 if request.after.is_empty() && request.before.is_empty() {
                     cmd.args(["--flat-playlist", "--lazy-playlist"]);
