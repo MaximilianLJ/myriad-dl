@@ -104,7 +104,7 @@ impl Engine {
         cmd
     }
 
-    fn probe(self, url: &str, site: &str) -> Result<Option<Source>, std::io::Error> {
+    fn probe_command(self) -> Command {
         let mut cmd = self.command();
         match self {
             Self::YtDlp => cmd.args([
@@ -114,21 +114,34 @@ impl Engine {
                 "1",
             ]),
             Self::GalleryDl => cmd.args(["--dump-json", "--range", "1-5"]),
-            _ => return Ok(None),
+            _ => unreachable!("Only metadata engines support probing"),
         };
-        let mut result = cmd.arg("--").arg(url).stderr(Stdio::piped()).output()?;
-        if !result.status.success() && session::retry(&mut cmd, self, site, &result.stderr) {
-            result = cmd.output()?;
-            if result.status.success() {
-                session::authorize(site);
+        cmd.stderr(Stdio::piped());
+        cmd
+    }
+
+    fn probe(self, url: &str, site: &str) -> Result<Option<Source>, std::io::Error> {
+        let read = |result: &std::process::Output| {
+            if !result.status.success() {
+                return None;
             }
+            let data = serde_json::from_slice(&result.stdout).ok()?;
+            parse(self, url, site, &data)
+        };
+        let result = self.probe_command().arg("--").arg(url).output()?;
+        if let Some(source) = read(&result) {
+            return Ok(Some(source));
         }
-        if !result.status.success() {
+        let mut retry = self.probe_command();
+        if !session::retry(&mut retry, self, site, &result.stderr) {
             return Ok(None);
         }
-        Ok(serde_json::from_slice(&result.stdout)
-            .ok()
-            .and_then(|data| parse(self, url, site, &data)))
+        let result = retry.arg("--").arg(url).output()?;
+        let source = read(&result);
+        if source.is_some() {
+            session::authorize(site);
+        }
+        Ok(source)
     }
 }
 
