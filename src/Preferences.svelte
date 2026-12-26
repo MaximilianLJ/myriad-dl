@@ -92,7 +92,7 @@
 <h1>Authentication</h1>
 <div class="flex flex-wrap items-center gap-2 mb-5">
   <select class="field" aria-label="Browser" value={mode} onchange={event => {
-    if (event.currentTarget.value === "firefox") mode = "firefox";
+    if (event.currentTarget.value === "firefox") { session("none"); mode = "firefox"; }
     else session("none");
   }}>
     <option value="none">No browser</option>

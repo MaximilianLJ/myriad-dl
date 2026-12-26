@@ -2,7 +2,7 @@
 
 use myriad_core::history;
 use myriad_core::{Job, Queue, Request, Source};
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
@@ -97,7 +97,7 @@ fn enqueue(queue: State<'_, Queue>, request: Request) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn control(queue: State<'_, Queue>, action: String, id: usize) -> Result<(), String> {
+fn control(queue: State<'_, Queue>, action: String, id: i64) -> Result<(), String> {
     match action.as_str() {
         "cancel" => queue.cancel(id),
         "retry" => queue.retry(id),
@@ -157,6 +157,11 @@ fn main() {
             theme,
             backdrop
         ])
-        .run(tauri::generate_context!())
-        .expect("Failed to start Myriad-DL");
+        .build(tauri::generate_context!())
+        .expect("Failed to start Myriad-DL")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<Queue>().shutdown();
+            }
+        });
 }

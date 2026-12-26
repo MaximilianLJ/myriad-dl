@@ -251,7 +251,7 @@ pub fn install(name: &str) -> Result<(), String> {
         for exe in executables {
             let index = zip
                 .file_names()
-                .position(|f| f.rsplit('/').next() == Some(*exe))
+                .position(|f| f.is_ok_and(|name| name.rsplit('/').next() == Some(*exe)))
                 .ok_or("Missing archive component.")?;
             let mut input = zip.by_index(index).map_err(|_| "Could not read archive.")?;
             let mut output = tempfile::NamedTempFile::new_in(&dir)

@@ -385,6 +385,19 @@ mod tests {
         assert_eq!(folder(".."), "_");
     }
     #[test]
+    fn rejects_empty_source_and_preserves_known_heights() {
+        let source = serde_json::json!({"title":"Test","formats":[{"height":720},{"height":1080},{"height":720}]});
+        let result = parse(Engine::YtDlp, "https://example.org", "example.org", &source).unwrap();
+        assert_eq!(result.heights, [1080, 720]);
+        assert!(parse(
+            Engine::YtDlp,
+            "https://example.org",
+            "example.org",
+            &serde_json::json!({"entries":[]})
+        )
+        .is_none());
+    }
+    #[test]
     fn extracts_gallery_types() {
         let data = serde_json::json!([[2,{}],[3,"url",{"extension":"jpg","author":{"name":"Ada"}}],[3,"url",{"extension":"pdf"}]]);
         let source = parse(

@@ -118,13 +118,15 @@
     downloadDir().then(path => { if (!batch.directory) batch.directory = path; }).catch(() => {});
     checkTools();
     const refresh = setInterval(async () => {
-      jobs = await invoke<Job[]>("jobs");
+      try { jobs = await invoke<Job[]>("jobs"); }
+      catch (reason) { error = String(reason); }
     }, 400);
     return () => { clearInterval(refresh); clearTimeout(timer); };
   });
 
   async function checkTools() {
-    tools = await invoke<Package[]>("tools");
+    try { tools = await invoke<Package[]>("tools"); }
+    catch (reason) { installError = String(reason); }
   }
 
   async function install(name: string) {
@@ -263,8 +265,8 @@
         {:else if error}
           <span class="error">{error}</span>
         {:else if current >= 0}
-          <button class="link" onclick={() => { drafts[current].override = undefined; current = -1; }}>Use batch settings</button>
-          <button class="link" onclick={() => current = -1}>Edit batch</button>
+          <button class="link" onclick={() => { drafts[current].override = undefined; current = -1; search = ""; }}>Use batch settings</button>
+          <button class="link" onclick={() => { current = -1; search = ""; }}>Edit batch</button>
         {:else if drafts.length}
           <strong>Batch settings</strong>
         {:else}

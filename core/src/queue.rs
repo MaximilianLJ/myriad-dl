@@ -27,19 +27,33 @@ pub struct Request {
 
 #[derive(Clone, Serialize)]
 pub struct Job {
-    pub id: usize,
+    pub id: i64,
     title: String,
     pub status: String,
-    total: Option<usize>,
-    completed: usize,
+    total: Option<i64>,
+    completed: i64,
     file: String,
     transfer: Option<f64>,
 }
 
 #[derive(Clone, Default)]
-pub struct Queue(Arc<Mutex<HashMap<usize, Request>>>);
+pub struct Queue(
+    Arc<Mutex<HashMap<i64, Request>>>,
+    Arc<Mutex<HashMap<i64, std::process::Child>>>,
+);
 
 impl Queue {
+    pub fn shutdown(&self) {
+        let ids: Vec<_> = self.0.lock().unwrap().keys().copied().collect();
+        for id in ids {
+            let _ = self.cancel(id);
+        }
+        for (_, mut child) in self.1.lock().unwrap().drain() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
     pub fn list(&self) -> Result<Vec<Job>, String> {
         let db = crate::history::database()?;
         db.execute("UPDATE queue SET status='Interrupted' WHERE status IN ('Queued','Downloading') AND heartbeat < unixepoch()-60",[]).map_err(|_|"Cannot check queue.")?;
@@ -70,7 +84,7 @@ impl Queue {
         Ok(())
     }
 
-    pub fn cancel(&self, id: usize) -> Result<(), String> {
+    pub fn cancel(&self, id: i64) -> Result<(), String> {
         let changed = crate::history::database()?.execute("UPDATE queue SET status='Cancelled' WHERE id=? AND status IN ('Queued','Downloading')",[id]).map_err(|_|"Cannot cancel job.")?;
         if changed == 0 {
             return Err("Job is no longer active.".into());
@@ -78,7 +92,7 @@ impl Queue {
         Ok(())
     }
 
-    pub fn retry(&self, id: usize) -> Result<(), String> {
+    pub fn retry(&self, id: i64) -> Result<(), String> {
         let request = self
             .0
             .lock()
@@ -94,7 +108,7 @@ impl Queue {
         self.enqueue(request).map(|_| ())
     }
 
-    pub fn enqueue(&self, request: Request) -> Result<usize, String> {
+    pub fn enqueue(&self, request: Request) -> Result<i64, String> {
         host(&request.source.url)?;
         if !matches!(request.format.as_str(), "" | "MP3" | "M4A" | "MP4" | "WebM")
             || request
@@ -124,7 +138,10 @@ impl Queue {
             && request.before.is_empty()
             && (request.types.is_empty() || request.source.types.len() == 1)
         {
-            request.source.total
+            request
+                .source
+                .total
+                .and_then(|total| i64::try_from(total).ok())
         } else {
             None
         };
@@ -134,7 +151,7 @@ impl Queue {
             rusqlite::params![request.source.title, total],
         )
         .map_err(|_| "Cannot queue download.")?;
-        let id = db.last_insert_rowid() as usize;
+        let id = db.last_insert_rowid();
         self.0.lock().unwrap().insert(id, request.clone());
         let queue = self.clone();
         thread::spawn(move || {
@@ -162,7 +179,7 @@ impl Queue {
                 file: String::new(),
                 transfer: None,
             };
-            let result = download(request, &db, &mut job);
+            let result = download(request, &db, &mut job, &queue);
             job.status = match result {
                 Ok(()) if job.completed > 0 => {
                     queue.0.lock().unwrap().remove(&id);
@@ -219,7 +236,12 @@ impl Job {
     }
 }
 
-fn download(request: Request, db: &rusqlite::Connection, job: &mut Job) -> Result<(), String> {
+fn download(
+    request: Request,
+    db: &rusqlite::Connection,
+    job: &mut Job,
+    queue: &Queue,
+) -> Result<(), String> {
     let source = &request.source;
     let mut path = request.directory.clone();
     if request.subfolder {
@@ -234,6 +256,7 @@ fn download(request: Request, db: &rusqlite::Connection, job: &mut Job) -> Resul
         Engine::Stream => Some(path.join(folder(&source.title)).with_extension("mp4")),
         _ => None,
     };
+    let mut processes = queue.1.lock().unwrap();
     job.publish(db)?;
     if let Some(file) = &direct {
         job.file = file
@@ -241,7 +264,7 @@ fn download(request: Request, db: &rusqlite::Connection, job: &mut Job) -> Resul
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        if file.is_file() {
+        if file.is_file() && !file.with_file_name(format!("{}.aria2", job.file)).is_file() {
             job.completed = 1;
             return Ok(());
         }
@@ -257,6 +280,8 @@ fn download(request: Request, db: &rusqlite::Connection, job: &mut Job) -> Resul
         .spawn()
         .map_err(|_| "Cannot start downloader.")?;
     let output = child.stdout.take().unwrap();
+    processes.insert(job.id, child);
+    drop(processes);
     let (sender, receiver) = std::sync::mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
@@ -268,8 +293,10 @@ fn download(request: Request, db: &rusqlite::Connection, job: &mut Job) -> Resul
     let mut history_error = None;
     loop {
         if let Err(error) = job.publish(db) {
-            let _ = child.kill();
-            let _ = child.wait();
+            if let Some(mut child) = queue.1.lock().unwrap().remove(&job.id) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             return Err(error);
         }
         let line = match receiver.recv_timeout(std::time::Duration::from_millis(300)) {
@@ -284,6 +311,12 @@ fn download(request: Request, db: &rusqlite::Connection, job: &mut Job) -> Resul
             }
         }
     }
+    let mut child = queue
+        .1
+        .lock()
+        .unwrap()
+        .remove(&job.id)
+        .ok_or("Download interrupted.")?;
     if child.wait().is_ok_and(|s| s.success()) {
         if let Some(file) = direct {
             if !file.is_file() {
@@ -398,7 +431,14 @@ impl Engine {
                 }
             }
             Engine::GalleryDl => {
-                cmd.args(["--windows-filenames","-D"]).arg(path).args(["-o",r#"output.mode={"start":"current:{}\n","success":"saved:{}\n","skip":"skip:{}\n","progress":"","progress-total":""}"#]);
+                cmd.args(["--windows-filenames", "-D"]).arg(path).args([
+                    "--Print",
+                    "prepare:current:{_filename}",
+                    "--Print",
+                    "after:saved:{_path}",
+                    "--Print",
+                    "skip:skip:{_path}",
+                ]);
                 if !types.is_empty() {
                     let mut filters = vec![];
                     for (name, extensions) in TYPES {
@@ -424,6 +464,22 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_cannot_be_overwritten_by_progress() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE queue (id INTEGER, status TEXT, total INTEGER, completed INTEGER, file TEXT, transfer REAL, heartbeat INTEGER);
+            INSERT INTO queue(id,status) VALUES (1,'Cancelled');").unwrap();
+        let job = Job {
+            id: 1,
+            title: "test".into(),
+            status: "Downloading".into(),
+            total: None,
+            completed: 0,
+            file: String::new(),
+            transfer: None,
+        };
+        assert!(job.publish(&db).is_err());
+    }
     #[test]
     fn progress_requires_known_total() {
         let mut job = Job {

@@ -14,12 +14,12 @@ fn run(args: &[String]) -> Result<Value, String> {
         }
         ["queue","list"] => Ok(json!(queue.list()?)),
         ["queue","status",id] => {
-            let id = id.parse::<usize>().map_err(|_|"Invalid job ID.")?;
+            let id = id.parse::<i64>().map_err(|_|"Invalid job ID.")?;
             let job = queue.list()?.into_iter().find(|job|job.id == id).ok_or("Unknown job.")?;
             Ok(json!(job))
         }
         ["queue","cancel",id] => {
-            let id = id.parse::<usize>().map_err(|_|"Invalid job ID.")?;
+            let id = id.parse::<i64>().map_err(|_|"Invalid job ID.")?;
             queue.cancel(id)?;
             Ok(json!({"id":id,"status":"Cancelled"}))
         }

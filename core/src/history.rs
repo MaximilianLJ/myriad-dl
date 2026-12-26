@@ -42,7 +42,7 @@ pub struct Entry {
     pub path: String,
     pub title: String,
     pub account: Option<String>,
-    pub size: u64,
+    pub size: i64,
     pub duration: Option<f64>,
     pub saved: i64,
 }
@@ -108,7 +108,8 @@ fn tool(name: &str) -> Command {
 
 pub fn record(path: &str, source: &crate::Source) -> Result<(), String> {
     let file = Path::new(path);
-    let size = file.metadata().map_err(|_| "Missing saved file.")?.len();
+    let size = i64::try_from(file.metadata().map_err(|_| "Missing saved file.")?.len())
+        .map_err(|_| "File too large.")?;
     let ext = file
         .extension()
         .and_then(|s| s.to_str())
