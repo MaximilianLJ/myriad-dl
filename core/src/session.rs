@@ -1,6 +1,11 @@
 use std::{path::PathBuf, sync::Mutex};
 
 static SESSION: Mutex<Option<(String, String)>> = Mutex::new(None);
+static INSTAGRAM: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+pub(crate) fn instagram() -> Option<(String, String)> {
+    INSTAGRAM.lock().unwrap().clone()
+}
 
 pub fn profiles() -> Vec<String> {
     let dir = if cfg!(windows) {
@@ -19,6 +24,28 @@ pub fn profiles() -> Vec<String> {
 }
 
 pub fn select(mode: &str, path: &str) -> Result<(), String> {
+    if mode == "instagram" {
+        let file = std::path::Path::new(path);
+        let username = file
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix("session-"))
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 30
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.".contains(&b))
+            })
+            .ok_or("Choose your own Instaloader session-USERNAME file.")?;
+        if !file.is_absolute() || !file.is_file() {
+            return Err("Session file unavailable.".into());
+        }
+        *INSTAGRAM.lock().unwrap() = Some((username.to_owned(), path.to_owned()));
+        return Ok(());
+    }
+    if mode == "none" {
+        *INSTAGRAM.lock().unwrap() = None;
+    }
     let session = match mode {
         "none" => None,
         "firefox" if profiles().iter().any(|p| p == path) => {

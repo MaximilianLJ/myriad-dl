@@ -23,10 +23,10 @@ fn run(args: &[String]) -> Result<Value, String> {
             queue.cancel(id)?;
             Ok(json!({"id":id,"status":"Cancelled"}))
         }
-        ["download",url,"--output",directory] => {
+        ["download",url,"--output",directory] | ["download",url,"--output",directory,"--type",_] => {
             let directory = std::path::absolute(PathBuf::from(directory)).map_err(|_|"Invalid output directory.")?;
             let id = queue.enqueue(Request {
-                source:analyze(url)?, directory, subfolder:false, types:vec![], format:String::new(),
+                source:analyze(url)?, directory, subfolder:false, types:words.get(5).map(|t|vec![t.to_string()]).unwrap_or_default(), format:String::new(),
                 height:None,after:String::new(),before:String::new(),
             })?;
             let mut previous = String::new();

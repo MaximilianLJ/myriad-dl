@@ -1,5 +1,6 @@
 //! Shared media operations for desktop and command-line clients.
 pub mod history;
+mod optional;
 pub mod packages;
 mod queue;
 pub mod session;
@@ -18,6 +19,10 @@ pub enum Engine {
     GalleryDl,
     Aria2,
     Stream,
+    PatreonDl,
+    TwitchDownloaderCli,
+    Instaloader,
+    Spotdl,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -40,12 +45,15 @@ impl Engine {
             Self::GalleryDl => "gallery-dl",
             Self::Aria2 => "aria2c",
             Self::Stream => "N_m3u8DL-RE",
+            Self::PatreonDl => "patreon-dl",
+            Self::TwitchDownloaderCli => "TwitchDownloaderCLI",
+            Self::Instaloader => "instaloader",
+            Self::Spotdl => "spotdl",
         }
     }
 
     fn command(self) -> Command {
         let mut cmd = match self {
-            Self::Aria2 | Self::Stream => Command::new(packages::binary(self.name())),
             Engine::YtDlp => {
                 let mut cmd = Command::new(packages::binary(self.name()));
                 cmd.args([
@@ -71,6 +79,7 @@ impl Engine {
                 ]);
                 cmd
             }
+            _ => packages::command(self.name()),
         };
         #[cfg(windows)]
         {
@@ -89,7 +98,6 @@ impl Engine {
     fn probe(self, url: &str, site: &str) -> Result<Option<Source>, std::io::Error> {
         let mut cmd = self.command();
         match self {
-            Self::Aria2 | Self::Stream => return Ok(None),
             Self::YtDlp => cmd.args([
                 "--dump-single-json",
                 "--flat-playlist",
@@ -97,6 +105,7 @@ impl Engine {
                 "101",
             ]),
             Self::GalleryDl => cmd.args(["--dump-json", "--range", "1-101"]),
+            _ => return Ok(None),
         };
         let result = cmd.arg("--").arg(url).output()?;
         if !result.status.success() {
@@ -168,7 +177,6 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
         dated: false,
     };
     match engine {
-        Engine::Aria2 | Engine::Stream => return None,
         Engine::YtDlp => {
             if let Some(entries) = data["entries"].as_array() {
                 if entries.is_empty() {
@@ -244,12 +252,16 @@ fn parse(engine: Engine, url: &str, site: &str, data: &Value) -> Option<Source> 
                 }
             }
         }
+        _ => return None,
     }
     Some(source)
 }
 
 pub fn analyze(url: &str) -> Result<Source, String> {
     let site = host(url)?;
+    if let Some(source) = optional::analyze(url, &site)? {
+        return Ok(source);
+    }
     #[cfg(all(windows, target_arch = "x86_64"))]
     if let Some(source) = direct(url, &site) {
         return Ok(source);

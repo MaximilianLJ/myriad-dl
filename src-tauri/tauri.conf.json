@@ -24,6 +24,7 @@
   },
   "bundle": {
     "active": true,
+    "resources": { "../skills/myriad-dl/SKILL.md": "skills/myriad-dl/SKILL.md" },
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "licenseFile": "../LICENSE"

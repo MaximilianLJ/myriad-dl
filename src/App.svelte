@@ -244,10 +244,10 @@
               <strong class="block truncate">{draft.source.title}</strong>
               <div class="details flex items-center gap-2">
                 {#if draft.source.account}<UserRound size={14} /><span class="truncate">{draft.source.account}</span> · {/if}
-                {draft.source.site} · {draft.source.engine}
+                {draft.source.site} · {draft.source.engine === "twitch-downloader-cli" ? "TwitchDownloaderCLI" : draft.source.engine}
               </div>
             </div>
-            <span class="ready"><CircleCheck size={16}/> {draft.override ? "Custom" : "Ready"}</span>
+            <span class="ready"><CircleCheck size={16}/> {draft.override ? "Custom" : ["patreon-dl", "instaloader", "spotdl"].includes(draft.source.engine) ? "Detected" : "Ready"}</span>
           </button>
           <button aria-label="Remove source" onclick={() => { drafts.splice(index, 1); current = -1; search = ""; }}><X size={16}/></button>
         </div>

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added Windows package installs and queue adapters for Patreon-DL, TwitchDownloaderCLI, Instaloader and spotDL.
+- Added Twitch chat export and rendering, optional Instaloader sessions and Spotify metadata manifests.
+- Bundled an agent skill for the standalone CLI and added the `--type` download option.
+
 ## v0.1.0
 
 Early development release for Windows 11 x64. Linux packaging is experimental.

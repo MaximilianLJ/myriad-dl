@@ -54,6 +54,11 @@
     if (typeof path === "string") await session("file", path);
   }
 
+  async function instagramSession() {
+    const path = await open({ multiple: false, directory: false });
+    if (typeof path === "string") await session("instagram", path);
+  }
+
   onMount(async () => {
     try {
       const current = await invoke<Theme | null>("theme", { raw: null });
@@ -101,6 +106,7 @@
     <option value="none">No browser</option>
     <option value="firefox">Firefox</option>
     {#if mode === "file"}<option value="file">Cookie file</option>{/if}
+    {#if mode === "instagram"}<option value="instagram">Instaloader</option>{/if}
   </select>
   {#if mode === "firefox"}
     <select class="field" aria-label="Firefox profile" value={profile} onchange={event => session("firefox",event.currentTarget.value)}>
@@ -109,5 +115,6 @@
     </select>
   {/if}
   <button class="choice" onclick={importCookies}>Import cookie file</button>
+  <button class="choice" onclick={instagramSession} title="Select your own trusted Instaloader session file">Use Instaloader session</button>
   <button class="choice" onclick={() => session("none")}>Clear session</button>
 </div>

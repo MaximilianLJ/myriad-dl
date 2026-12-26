@@ -210,6 +210,25 @@ impl Job {
     }
 
     fn progress(&mut self, line: &str) {
+        if let Some((_, name)) = line
+            .split_once("PostDownloader: Download begin (")
+            .and_then(|(_, part)| part.split_once(" -> "))
+        {
+            self.file = std::path::Path::new(name)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            return;
+        }
+        if let Some(status) = line.strip_prefix("[STATUS] - ") {
+            self.transfer = status
+                .split_whitespace()
+                .find_map(|part| part.strip_suffix('%').and_then(|s| s.parse::<f64>().ok()))
+                .filter(|value| (0.0..=100.0).contains(value))
+                .map(|n| n / 100.0);
+            return;
+        }
         let Some((event, value)) = line.split_once(':') else {
             return;
         };
@@ -254,13 +273,29 @@ fn download(
         }
     }
     std::fs::create_dir_all(&path).map_err(|_| "Cannot create destination folder.")?;
+    if super::optional::supported(source.engine) {
+        return super::optional::download(
+            &request,
+            &path,
+            |cmd| run_child(cmd, db, job, queue, source),
+            |saved| crate::history::record(&saved.to_string_lossy(), source),
+        )
+        .map(|files| {
+            job.completed = files.len() as i64;
+            job.file = files
+                .last()
+                .and_then(|f| f.file_name())
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        });
+    }
     let mut cmd = source.engine.download_command(&request, &path)?;
     let direct = match source.engine {
         Engine::Aria2 => Some(path.join(folder(&source.title))),
         Engine::Stream => Some(path.join(folder(&source.title)).with_extension("mp4")),
         _ => None,
     };
-    let mut processes = queue.1.lock().unwrap();
     job.publish(db)?;
     if let Some(file) = &direct {
         job.file = file
@@ -273,13 +308,33 @@ fn download(
             return Ok(());
         }
     }
+    cmd.args(if source.engine == Engine::Stream {
+        &[][..]
+    } else {
+        &["--"][..]
+    })
+    .arg(&source.url);
+    run_child(cmd, db, job, queue, source)?;
+    if let Some(file) = direct {
+        if !file.is_file() {
+            return Err("Expected output file was not created.".into());
+        }
+        job.completed = 1;
+        crate::history::record(&file.to_string_lossy(), source)?;
+    }
+    Ok(())
+}
+
+fn run_child(
+    mut cmd: std::process::Command,
+    db: &rusqlite::Connection,
+    job: &mut Job,
+    queue: &Queue,
+    source: &Source,
+) -> Result<(), String> {
+    let mut processes = queue.1.lock().unwrap();
+    job.publish(db)?;
     let mut child = cmd
-        .args(if source.engine == Engine::Stream {
-            &[][..]
-        } else {
-            &["--"][..]
-        })
-        .arg(&source.url)
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| "Cannot start downloader.")?;
@@ -308,8 +363,17 @@ fn download(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        job.progress(&line);
-        if let Some(saved) = line.strip_prefix("saved:") {
+        if matches!(
+            source.engine,
+            Engine::TwitchDownloaderCli | Engine::PatreonDl
+        ) || !super::optional::supported(source.engine)
+        {
+            job.progress(&line);
+        }
+        if let Some(saved) = line
+            .strip_prefix("saved:")
+            .filter(|_| matches!(source.engine, Engine::YtDlp | Engine::GalleryDl))
+        {
             if let Err(error) = crate::history::record(saved, source) {
                 history_error = Some(error);
             }
@@ -322,13 +386,6 @@ fn download(
         .remove(&job.id)
         .ok_or("Download interrupted.")?;
     if child.wait().is_ok_and(|s| s.success()) {
-        if let Some(file) = direct {
-            if !file.is_file() {
-                return Err("Expected output file was not created.".into());
-            }
-            job.completed = 1;
-            crate::history::record(&file.to_string_lossy(), source)?;
-        }
         history_error.map_or(Ok(()), Err)
     } else {
         Err("Download failed. Check access and installed tools.".into())
@@ -460,6 +517,7 @@ impl Engine {
                     cmd.args(["--filter", &filters.join(" or ")]);
                 }
             }
+            _ => return Err("Unsupported download engine.".into()),
         }
         Ok(cmd)
     }
@@ -501,6 +559,8 @@ mod tests {
         assert_eq!(job.transfer, None);
         job.progress("transfer:128/256");
         assert_eq!(job.transfer, Some(0.5));
+        job.progress("[STATUS] - Rendering Video 65% (0h0m0s Elapsed)");
+        assert_eq!(job.transfer, Some(0.65));
         job.progress("saved:photo.jpg");
         assert_eq!(job.completed, 1);
         assert_eq!(job.transfer, None);
