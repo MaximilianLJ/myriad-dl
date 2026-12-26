@@ -26,43 +26,72 @@ pub struct Source {
     pub types: Vec<String>,
 }
 
-fn command(engine: Engine) -> Command {
-    let mut cmd = match engine {
-        Engine::YtDlp => {
-            let mut cmd = Command::new(packages::binary("yt-dlp"));
-            cmd.args([
-                "--ignore-config",
-                "--no-cache-dir",
-                "--socket-timeout",
-                "12",
-                "--retries",
-                "1",
-            ]);
-            cmd
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::YtDlp => "yt-dlp",
+            Self::GalleryDl => "gallery-dl",
         }
-        Engine::GalleryDl => {
-            let mut cmd = Command::new(packages::binary("gallery-dl"));
-            cmd.args([
-                "--config-ignore",
-                "--no-input",
-                "--no-colors",
-                "--http-timeout",
-                "12",
-                "--retries",
-                "1",
-            ]);
-            cmd
-        }
-    };
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
     }
-    cmd.stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .env("PYTHONUTF8", "1");
-    cmd
+
+    fn command(self) -> Command {
+        let mut cmd = match self {
+            Engine::YtDlp => {
+                let mut cmd = Command::new(packages::binary(self.name()));
+                cmd.args([
+                    "--ignore-config",
+                    "--no-cache-dir",
+                    "--socket-timeout",
+                    "12",
+                    "--retries",
+                    "1",
+                ]);
+                cmd
+            }
+            Engine::GalleryDl => {
+                let mut cmd = Command::new(packages::binary(self.name()));
+                cmd.args([
+                    "--config-ignore",
+                    "--no-input",
+                    "--no-colors",
+                    "--http-timeout",
+                    "12",
+                    "--retries",
+                    "1",
+                ]);
+                cmd
+            }
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        cmd.stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .env("PYTHONUTF8", "1");
+        cmd
+    }
+
+    fn probe(self, url: &str, site: &str) -> Result<Option<Source>, std::io::Error> {
+        let mut cmd = self.command();
+        match self {
+            Self::YtDlp => cmd.args([
+                "--dump-single-json",
+                "--flat-playlist",
+                "--playlist-end",
+                "101",
+            ]),
+            Self::GalleryDl => cmd.args(["--dump-json", "--range", "1-101"]),
+        };
+        let result = cmd.arg("--").arg(url).output()?;
+        if !result.status.success() {
+            return Ok(None);
+        }
+        Ok(serde_json::from_slice(&result.stdout)
+            .ok()
+            .and_then(|data| parse(self, url, site, &data)))
+    }
 }
 
 fn host(url: &str) -> Result<String, String> {
@@ -207,30 +236,10 @@ pub fn analyze(url: &str) -> Result<Source, String> {
     }
     let mut missing = vec![];
     for engine in engines {
-        let mut cmd = command(engine);
-        match engine {
-            Engine::YtDlp => cmd.args([
-                "--dump-single-json",
-                "--flat-playlist",
-                "--playlist-end",
-                "101",
-            ]),
-            Engine::GalleryDl => cmd.args(["--dump-json", "--range", "1-101"]),
-        };
-        let Ok(result) = cmd.arg("--").arg(url).output() else {
-            missing.push(match engine {
-                Engine::YtDlp => "yt-dlp",
-                Engine::GalleryDl => "gallery-dl",
-            });
-            continue;
-        };
-        if !result.status.success() {
-            continue;
-        }
-        if let Ok(data) = serde_json::from_slice(&result.stdout) {
-            if let Some(source) = parse(engine, url, &site, &data) {
-                return Ok(source);
-            }
+        match engine.probe(url, &site) {
+            Ok(Some(source)) => return Ok(source),
+            Ok(None) => continue,
+            Err(_) => missing.push(engine.name()),
         }
     }
     if !missing.is_empty() {

@@ -1,4 +1,4 @@
-use super::{available, command, folder, host, Engine, Source, TYPES};
+use super::{available, folder, host, Engine, Source, TYPES};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader},
@@ -130,64 +130,14 @@ fn download(request: Request, mut progress: impl FnMut(&str)) -> Result<(), Stri
     let source = request.source;
     let mut path = request.directory;
     if request.subfolder {
-        if let Some(name) = source.account {
-            path.push(folder(&name));
+        if let Some(name) = &source.account {
+            path.push(folder(name));
         }
     }
     std::fs::create_dir_all(&path).map_err(|_| "Cannot create destination folder.")?;
-    let mut cmd = command(source.engine);
-    match source.engine {
-        Engine::YtDlp => {
-            cmd.args([
-                "--windows-filenames",
-                "--no-overwrites",
-                "--newline",
-                "--progress",
-                "--progress-template",
-                "download:transfer:%(progress.downloaded_bytes)s/%(progress.total_bytes)s",
-                "--print",
-                "before_dl:current:%(filename)s",
-                "--print",
-                "after_move:saved:%(filepath)s",
-                "-o",
-                "%(title).120B [%(id)s].%(ext)s",
-                "-P",
-            ])
-            .arg(path);
-            let ffmpeg = available("ffmpeg");
-            if ffmpeg {
-                cmd.arg("--ffmpeg-location")
-                    .arg(super::packages::binary("ffmpeg"));
-            }
-            if request.types == ["Audio"] && source.types.contains(&"Videos".to_string()) {
-                if !ffmpeg {
-                    return Err("Audio extraction requires FFmpeg.".into());
-                }
-                cmd.args(["-x", "--audio-format", "best"]);
-            } else if !ffmpeg {
-                cmd.args(["-f", "best"]);
-            }
-        }
-        Engine::GalleryDl => {
-            cmd.args(["--windows-filenames","-D"]).arg(path).args(["-o",r#"output.mode={"start":"current:{}\n","success":"saved:{}\n","skip":"skip:{}\n","progress":"","progress-total":""}"#]);
-            if !request.types.is_empty() {
-                let mut filters = vec![];
-                for (name, extensions) in TYPES {
-                    if request.types.iter().any(|t| t == name) {
-                        filters.push(format!("extension.lower() in {extensions:?}"));
-                    }
-                }
-                if request.types.iter().any(|t| t == "Other attachments") {
-                    let known: Vec<_> = TYPES.iter().flat_map(|(_, ext)| ext.iter()).collect();
-                    filters.push(format!("extension.lower() not in {known:?}"));
-                }
-                if filters.is_empty() {
-                    return Err("Unsupported media selection.".into());
-                }
-                cmd.args(["--filter", &filters.join(" or ")]);
-            }
-        }
-    }
+    let mut cmd = source
+        .engine
+        .download_command(&source, &request.types, &path)?;
     let mut child = cmd
         .arg("--")
         .arg(source.url)
@@ -204,6 +154,70 @@ fn download(request: Request, mut progress: impl FnMut(&str)) -> Result<(), Stri
         Ok(())
     } else {
         Err("Download failed. Check access and installed tools.".into())
+    }
+}
+
+impl Engine {
+    fn download_command(
+        self,
+        source: &Source,
+        types: &[String],
+        path: &std::path::Path,
+    ) -> Result<std::process::Command, String> {
+        let mut cmd = self.command();
+        match self {
+            Engine::YtDlp => {
+                cmd.args([
+                    "--windows-filenames",
+                    "--no-overwrites",
+                    "--newline",
+                    "--progress",
+                    "--progress-template",
+                    "download:transfer:%(progress.downloaded_bytes)s/%(progress.total_bytes)s",
+                    "--print",
+                    "before_dl:current:%(filename)s",
+                    "--print",
+                    "after_move:saved:%(filepath)s",
+                    "-o",
+                    "%(title).120B [%(id)s].%(ext)s",
+                    "-P",
+                ])
+                .arg(path);
+                let ffmpeg = available("ffmpeg");
+                if ffmpeg {
+                    cmd.arg("--ffmpeg-location")
+                        .arg(super::packages::binary("ffmpeg"));
+                }
+                if types == ["Audio"] && source.types.contains(&"Videos".to_string()) {
+                    if !ffmpeg {
+                        return Err("Audio extraction requires FFmpeg.".into());
+                    }
+                    cmd.args(["-x", "--audio-format", "best"]);
+                } else if !ffmpeg {
+                    cmd.args(["-f", "best"]);
+                }
+            }
+            Engine::GalleryDl => {
+                cmd.args(["--windows-filenames","-D"]).arg(path).args(["-o",r#"output.mode={"start":"current:{}\n","success":"saved:{}\n","skip":"skip:{}\n","progress":"","progress-total":""}"#]);
+                if !types.is_empty() {
+                    let mut filters = vec![];
+                    for (name, extensions) in TYPES {
+                        if types.iter().any(|t| t == name) {
+                            filters.push(format!("extension.lower() in {extensions:?}"));
+                        }
+                    }
+                    if types.iter().any(|t| t == "Other attachments") {
+                        let known: Vec<_> = TYPES.iter().flat_map(|(_, ext)| ext.iter()).collect();
+                        filters.push(format!("extension.lower() not in {known:?}"));
+                    }
+                    if filters.is_empty() {
+                        return Err("Unsupported media selection.".into());
+                    }
+                    cmd.args(["--filter", &filters.join(" or ")]);
+                }
+            }
+        }
+        Ok(cmd)
     }
 }
 

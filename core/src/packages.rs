@@ -1,5 +1,110 @@
 use std::{path::PathBuf, process::Command};
 
+#[derive(serde::Serialize)]
+pub struct Package {
+    name: &'static str,
+    description: &'static str,
+    license: &'static str,
+    version: Option<String>,
+    planned: bool,
+    installable: bool,
+}
+
+const PACKAGES: [(&str, &str, &str, &str); 9] = [
+    (
+        "yt-dlp",
+        "Video and audio from YouTube and other supported sites.",
+        "GPLv3+ executable",
+        "yt-dlp/yt-dlp",
+    ),
+    (
+        "gallery-dl",
+        "Image galleries, social media and account collections.",
+        "GPL-2.0",
+        "mikf/gallery-dl",
+    ),
+    (
+        "FFmpeg",
+        "Media conversion, audio extraction and stream merging.",
+        "GPL build",
+        "FFmpeg/FFmpeg",
+    ),
+    (
+        "Patreon-DL",
+        "Accessible Patreon creator posts and media.",
+        "MIT",
+        "patrickkfkan/patreon-dl",
+    ),
+    (
+        "aria2",
+        "Multi-connection transfers and direct downloads.",
+        "GPL-2.0",
+        "aria2/aria2",
+    ),
+    (
+        "N_m3u8DL-RE",
+        "HLS and DASH stream downloads.",
+        "MIT",
+        "nilaoda/N_m3u8DL-RE",
+    ),
+    (
+        "TwitchDownloaderCLI",
+        "Twitch VODs, clips and chat rendering.",
+        "MIT",
+        "lay295/TwitchDownloader",
+    ),
+    (
+        "Instaloader",
+        "Instagram posts, stories, highlights and metadata.",
+        "MIT",
+        "instaloader/instaloader",
+    ),
+    (
+        "spotDL",
+        "Spotify playlist metadata and matching audio discovery.",
+        "MIT",
+        "spotDL/spotify-downloader",
+    ),
+];
+
+pub fn repository(name: &str) -> Option<String> {
+    PACKAGES
+        .iter()
+        .find(|p| p.0 == name)
+        .map(|p| format!("https://github.com/{}", p.3))
+}
+
+pub fn registry() -> Vec<Package> {
+    PACKAGES
+        .iter()
+        .enumerate()
+        .map(|(index, &(name, description, license, _))| {
+            let planned = index >= 3;
+            Package {
+                name,
+                description,
+                license,
+                planned,
+                version: if planned {
+                    None
+                } else {
+                    version(&name.to_lowercase())
+                },
+                installable: !planned && cfg!(all(windows, target_arch = "x86_64")),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn only_known_repositories_open() {
+    assert!(repository("https://example.org").is_none());
+    assert_eq!(
+        repository("FFmpeg").unwrap(),
+        "https://github.com/FFmpeg/FFmpeg"
+    );
+}
+
 pub fn binary(name: &str) -> PathBuf {
     #[cfg(windows)]
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {

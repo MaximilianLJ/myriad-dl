@@ -23,14 +23,17 @@
     { name: "History", icon: History },
     { name: "Settings", icon: Settings },
   ];
-  const packages = ["yt-dlp", "gallery-dl", "FFmpeg"];
+  type Package = {
+    name: string; description: string; license: string;
+    version: string | null; planned: boolean; installable: boolean;
+  };
   let page = $state("Download");
   let url = $state("");
   let directory = $state("");
   let subfolder = $state(true);
   let source = $state<Source>();
   let types = $state<string[]>([]);
-  let tools = $state<(string | null)[]>([]);
+  let tools = $state<Package[]>([]);
   let installing = $state("");
   let installError = $state("");
   let jobs = $state<Job[]>([]);
@@ -53,7 +56,7 @@
   });
 
   async function checkTools() {
-    tools = await invoke<(string | null)[]>("tools");
+    tools = await invoke<Package[]>("tools");
   }
 
   async function install(name: string) {
@@ -217,20 +220,35 @@
       {:else}No completed downloads this session.{/each}
     </section>
   {:else}
-    <section><h1>Settings</h1><h2>Download tools</h2>
-      {#each packages as name, index}
-        <article class="flex justify-between items-center">
-          {name}
-          <span>{tools[index] === undefined ? "Checking…" : tools[index] ?? "Missing"}</span>
-          {#if tools[index] === null && navigator.userAgent.includes("Windows")}
-            <button class="choice" disabled={!!installing} onclick={() => install(name)}>
-              {installing === name ? "Installing…" : "Install"}
-            </button>
-          {/if}
-        </article>
+    <section>
+      <div class="flex items-center justify-between mb-5">
+        <h1 class="mb-0">Packages</h1>
+        <button class="choice" onclick={checkTools}>Check again</button>
+      </div>
+      {#if installError}<p class="error mb-4">{installError}</p>{/if}
+      {#each ["Core engines", "Core utility", "Optional integrations"] as group, index}
+        <h2>{group}</h2>
+        <div class="packages">
+          {#each tools.filter(tool => (tool.planned ? 2 : tool.name === "FFmpeg" ? 1 : 0) === index) as tool}
+            <article>
+              <div class="flex items-center justify-between gap-2">
+                <strong>{tool.name}</strong>
+                <span>{tool.planned ? "Planned" : tool.version ?? "Missing"}</span>
+              </div>
+              <p>{tool.description}</p>
+              <small>{tool.license}</small>
+              <div class="flex items-center justify-between mt-4">
+                <button class="link" onclick={() => invoke("upstream", { name: tool.name })}>Repository ↗</button>
+                {#if tool.installable}
+                  <button class="choice" disabled={!!installing} onclick={() => install(tool.name)}>
+                    {installing === tool.name ? "Installing…" : tool.version ? "Update" : "Install"}
+                  </button>
+                {/if}
+              </div>
+            </article>
+          {/each}
+        </div>
       {/each}
-      <button class="choice mt-4" onclick={checkTools}>Check again</button>
-      {#if installError}<p class="error">{installError}</p>{/if}
     </section>
   {/if}
 </main>

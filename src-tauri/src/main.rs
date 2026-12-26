@@ -2,6 +2,7 @@
 
 use myriad_core::{Job, Queue, Request, Source};
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 async fn analyze(url: String) -> Result<Source, String> {
@@ -21,14 +22,10 @@ fn jobs(queue: State<'_, Queue>) -> Vec<Job> {
 }
 
 #[tauri::command]
-async fn tools() -> Result<Vec<Option<String>>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        ["yt-dlp", "gallery-dl", "ffmpeg"]
-            .map(myriad_core::packages::version)
-            .to_vec()
-    })
-    .await
-    .map_err(|_| "Could not check installed tools.".into())
+async fn tools() -> Result<Vec<myriad_core::packages::Package>, String> {
+    tauri::async_runtime::spawn_blocking(myriad_core::packages::registry)
+        .await
+        .map_err(|_| "Could not check installed tools.".into())
 }
 
 #[tauri::command]
@@ -38,12 +35,21 @@ async fn install(name: String) -> Result<(), String> {
         .map_err(|_| "Installation interrupted.")?
 }
 
+#[tauri::command]
+fn upstream(app: tauri::AppHandle, name: String) -> Result<(), String> {
+    let url = myriad_core::packages::repository(&name).ok_or("Unknown package.")?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| "Could not open browser.".into())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Queue::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            analyze, enqueue, jobs, tools, install
+            analyze, enqueue, jobs, tools, install, upstream
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start Myriad-DL");
