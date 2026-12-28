@@ -237,6 +237,7 @@ fn installed() -> bool {
 
 #[tauri::command]
 async fn app_update(
+    app: tauri::AppHandle,
     queue: State<'_, Queue>,
     install: Option<String>,
 ) -> Result<Option<String>, String> {
@@ -249,13 +250,23 @@ async fn app_update(
         return Err("Finish active downloads before updating.".into());
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
-    return tauri::async_runtime::spawn_blocking(move || {
-        myriad_core::packages::app_update(install)
-    })
-    .await
-    .map_err(|_| "Update interrupted.")?;
+    {
+        let restart = install.is_some();
+        let release = tauri::async_runtime::spawn_blocking(move || {
+            myriad_core::packages::app_update(install)
+        })
+        .await
+        .map_err(|_| "Update interrupted.")??;
+        if restart && release.is_some() {
+            app.exit(0);
+        }
+        Ok(release)
+    }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
-    Err("Use the release page for this platform.".into())
+    {
+        let _ = app;
+        Err("Use the release page for this platform.".into())
+    }
 }
 
 #[tauri::command]

@@ -15,7 +15,7 @@ Download videos, audio, images and galleries you have permission to save. Myriad
 
 3. Paste one or more links in **Download**. Review the previews, choose media types and a destination, then click **Download**. A `+` after the count means discovery is still running.
 
-For installed Windows copies, the app checks GitHub at startup. Select the update notice or use **Settings → Check for app updates**. For portable copies, download a fresh ZIP.
+For installed Windows copies, the app checks GitHub at startup. Select the update notice or use **Settings → Check for app updates**. The update button verifies the installer and restarts the app after a silent update. For portable copies, download a fresh ZIP.
 
 ## Downloads and history
 

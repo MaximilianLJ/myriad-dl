@@ -253,6 +253,7 @@ pub fn app_update(install: Option<String>) -> Result<Option<String>, String> {
             .persist(&path)
             .map_err(|_| "Cannot save the verified installer.")?;
         Command::new(path)
+            .args(["/S", "/UPDATE", "/R"])
             .spawn()
             .map_err(|_| "Cannot start the installer.")?;
     }

@@ -25,7 +25,7 @@
     updating = true;
     try {
       update = await invoke<string | null>("app_update", {install:install ? update : null}) ?? "";
-      if (!automatic) message = install ? "Installer opened." : update ? "Myriad-DL " + update + " is available." : "Myriad-DL is up to date.";
+      if (!automatic) message = install ? "Restarting Myriad-DL…" : update ? "Myriad-DL " + update + " is available." : "Myriad-DL is up to date.";
     } catch (reason) { if (!automatic) message = String(reason); }
     finally { updating = false; }
   }
@@ -107,10 +107,10 @@
 {#if message}<p role="status" class="mb-3">{message}</p>{/if}
 {#if installed}
   <div class="flex items-center gap-4 mb-5">
-    <button class="choice" disabled={updating} title="Check GitHub releases, including prereleases. Updates open the verified Windows installer." onclick={() => checkApp()}>
+    <button class="choice" disabled={updating} title="Check GitHub releases, including prereleases. Updates install silently and restart Myriad-DL." onclick={() => checkApp()}>
       {updating ? "Checking…" : "Check for app updates"}
     </button>
-    {#if update}<button class="choice" disabled={updating} onclick={() => checkApp(true)}>Update Myriad-DL to {update}</button>{/if}
+    {#if update}<button class="choice" disabled={updating} onclick={() => checkApp(true)}>Update to {update} and restart</button>{/if}
   </div>
 {/if}
 <h1>Downloads</h1>
