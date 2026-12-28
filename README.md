@@ -15,7 +15,7 @@ Download videos, audio, images and galleries you have permission to save. Myriad
 
 3. Paste one or more links in **Download**. Review the previews, choose media types and a destination, then click **Download**. A `+` after the count means discovery is still running.
 
-For installed Windows copies, use **Settings → Check for app updates**. For portable copies, download a fresh ZIP.
+For installed Windows copies, the app checks GitHub at startup. Select the update notice or use **Settings → Check for app updates**. For portable copies, download a fresh ZIP.
 
 ## Downloads and history
 
@@ -44,7 +44,7 @@ The CLI shares the desktop queue and history. Download progress goes to stderr a
 
 ## Install the agent skill
 
-Download [myriad-dl-skill.zip](https://github.com/MaximilianLJ/myriad-dl/releases/download/v0.3.0/myriad-dl-skill.zip) or copy the bundled [skill folder](skills/myriad-dl). For Codex, place it at `~/.codex/skills/myriad-dl` and restart Codex. Tell the agent where to find the standalone CLI.
+Download [myriad-dl-skill.zip](https://github.com/MaximilianLJ/myriad-dl/releases/download/v0.3.1/myriad-dl-skill.zip) or copy the bundled [skill folder](skills/myriad-dl). For Codex, place it at `~/.codex/skills/myriad-dl` and restart Codex. Tell the agent where to find the standalone CLI.
 
 ## Development
 

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { formats, resolutions } from "./formats";
-  let { standard = $bindable(""), quality = $bindable(0) }: { standard: string; quality: number } = $props();
+  let { standard = $bindable(""), quality = $bindable(0), update = $bindable("") }: {
+    standard: string; quality: number; update: string;
+  } = $props();
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -18,14 +20,13 @@
   let gpu = $state(true);
   let appFolder = $state(false);
   let installed = $state(false);
-  let update = $state("");
   let updating = $state(false);
-  async function checkApp(install = false) {
+  async function checkApp(install = false, automatic = false) {
     updating = true;
     try {
       update = await invoke<string | null>("app_update", {install:install ? update : null}) ?? "";
-      message = install ? "Installer opened." : update ? "Myriad-DL " + update + " is available." : "Myriad-DL is up to date.";
-    } catch (reason) { message = String(reason); }
+      if (!automatic) message = install ? "Installer opened." : update ? "Myriad-DL " + update + " is available." : "Myriad-DL is up to date.";
+    } catch (reason) { if (!automatic) message = String(reason); }
     finally { updating = false; }
   }
   let speed = $state(0);
@@ -92,6 +93,7 @@
       profiles = await invoke<string[]>("profiles");
       await session("auto");
       installed = await invoke<boolean>("installed");
+      if (installed) void checkApp(false, true);
       quality = Number(await invoke<string>("preference", {key:"quality"}));
       standard = await invoke<string>("preference", {key:"format"});
       appFolder = await invoke<string>("preference", {key:"app_folder"}) === "on";

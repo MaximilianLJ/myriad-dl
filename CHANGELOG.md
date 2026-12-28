@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.1
+
+Early access release. Installed Windows copies check GitHub at startup and show an update notice in the header when a newer installer is available. Select the notice to open Settings and choose whether to install it.
+
+The Windows installer is unsigned. Linux packages are experimental. Report issues on [GitHub](https://github.com/MaximilianLJ/myriad-dl/issues).
+
 ## v0.3.0
 
 Early access release. This corrects the version of the earlier v3.0 prerelease.

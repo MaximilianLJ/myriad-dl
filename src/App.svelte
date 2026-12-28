@@ -52,6 +52,7 @@
   let history = $state<Entry[]>([]);
   let newest = $state(true);
   let version = $state("");
+  let update = $state("");
   let query = $state("");
   let category = $state("");
   let expert = $state<number | null>(null);
@@ -409,6 +410,9 @@
       </button>
     {/each}
   </nav>
+  {#if update && page !== "Settings"}
+    <button class="link ml-auto" onclick={() => navigate("Settings")}>Update {update} available</button>
+  {/if}
 </header>
 
 <main>
@@ -666,7 +670,7 @@
     </section>
   {/if}
   <section hidden={page !== "Settings"} class="preferences">
-    <Preferences bind:standard bind:quality />
+    <Preferences bind:standard bind:quality bind:update />
     <small>Myriad-DL v{version} · Maximilian Jäger (MaximilianLJ)</small>
   </section>
 </main>
