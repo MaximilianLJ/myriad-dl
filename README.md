@@ -44,7 +44,7 @@ The CLI shares the desktop queue and history. Download progress goes to stderr a
 
 ## Install the agent skill
 
-Download [myriad-dl-skill.zip](https://github.com/MaximilianLJ/myriad-dl/releases/download/v3.0/myriad-dl-skill.zip) or copy the bundled [skill folder](skills/myriad-dl). For Codex, place it at `~/.codex/skills/myriad-dl` and restart Codex. Tell the agent where to find the standalone CLI.
+Download [myriad-dl-skill.zip](https://github.com/MaximilianLJ/myriad-dl/releases/download/v0.3.0/myriad-dl-skill.zip) or copy the bundled [skill folder](skills/myriad-dl). For Codex, place it at `~/.codex/skills/myriad-dl` and restart Codex. Tell the agent where to find the standalone CLI.
 
 ## Development
 

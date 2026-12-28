@@ -1,8 +1,8 @@
 # Changelog
 
-## v3.0
+## v0.3.0
 
-Early development prerelease. The desktop app and CLI report version 3.0.0.
+Early access release. This corrects the version of the earlier v3.0 prerelease.
 
 - Fixed DASH downloads with separate video and audio tracks. The stream engine now merges them into one MP4.
 - Fixed false success reports for existing files. Skipped items no longer count as new downloads.
@@ -14,7 +14,7 @@ Local Windows tests covered small videos, audio, images, playlists, archives, HL
 
 ### Installation
 
-Use the unsigned Windows installer or extract the portable archive. Install missing engines in Settings. For the CLI and agent skill, see the [README](https://github.com/MaximilianLJ/myriad-dl/blob/v3.0/README.md#install-the-agent-skill).
+Use the unsigned Windows installer or extract the portable archive. Install missing engines in Settings. For the CLI and agent skill, see the [README](https://github.com/MaximilianLJ/myriad-dl/blob/v0.3.0/README.md#install-the-agent-skill).
 
 Linux packages are experimental. Report problems through [GitHub Issues](https://github.com/MaximilianLJ/myriad-dl/issues) with your OS, version and reproduction steps. Keep credentials, cookies and private data out of reports.
 
